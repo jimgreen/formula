@@ -1,0 +1,3847 @@
+/* ============================================================================
+ * Formula Studio 前端主控脚本（零外部依赖 ES6）
+ * ========================================================================== */
+
+const state = {
+  view: window.location.pathname === "/monitor" ? "monitor" : "definitions",
+  meta: {
+    workspace_root: "",
+    formula_db: "",
+    target_apps: ["scada", "pas", "agc", "fes", "model", "simulator", "public"],
+    builtin_functions: [],
+    scheduler: { running: false, cycle_count: 0 },
+  },
+  types: [],
+  formulas: [],
+  monitorData: { summary: {}, formulas: [], scheduler: {} },
+
+  // 定义页状态
+  selectedTypeId: null, // null = 全部公式
+  expandedTypes: new Set(),
+  selectedFormulaId: null,
+  checkedFormulaIds: new Set(),
+  draft: null,
+  isDirty: false,
+  previewMap: {}, // slot_index -> {before, after, ok, error}
+  editorErrorLine: null,
+  varRenameOrigin: {}, // slot_index -> 改名前的原始变量名
+  defSort: { key: "compute_order", dir: "asc" },
+
+  // 监视页状态
+  monSelectedId: null,
+  monHistory: [],
+  monSubtab: "operands",
+  monLogs: [],
+  monSort: { key: "code", dir: "asc" },
+  pollMode: "sse", // "sse" | "1000" | "2000" | "5000" | "10000" | "0"
+  pollMs: 2000,
+  pollTimer: null,
+  sseSource: null,
+  lastMonRevision: -1,
+  prevMonRunEpochs: {}, // formula_id -> last_epoch_ms（用于检测新回写触发变位微闪动）
+  trendVar: "",
+  trendAgg: "first", // first | avg | max | min | sum
+  chartHoverIdx: -1,
+
+  // 向量对照 / 依赖拓扑状态
+  vectorModalSnap: null,
+  depsData: null,
+
+  // 工作区多级 SQLite 元数据缓存（支撑变量绑定全选择题级联下拉）
+  dbCache: {
+    databases: [], // [{path, name, dir, size_bytes}]
+    tablesByDb: {}, // db_path -> [{name, chn_name, row_count}]
+    tableDataByKey: {}, // "db_path::table_name" -> {columns, rows, total, pk_columns}
+    loadingKeys: new Set(),
+  },
+
+  // 单元格/向量拾取弹窗状态
+  picker: {
+    open: false,
+    slotIndex: 1,
+    tree: null,
+    expandedDirs: new Set([""]),
+    selectedDb: "",
+    tables: [],
+    selectedTable: "",
+    selectedCol: "",
+    mode: "empty", // empty | all | rows
+    selectedPks: [], // [{idx: 20}, ...]
+    rowsData: null,
+    page: 1,
+  },
+
+  // 分类弹窗状态
+  typeModal: {
+    mode: "create", // create | edit
+    typeId: null,
+  },
+
+  // 高危确认弹窗回调
+  confirmCb: null,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+/* ---------------- 工具函数 ---------------- */
+
+async function apiFetch(url, options = {}) {
+  const opts = {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  };
+  const resp = await fetch(url, opts);
+  const text = await resp.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { detail: text };
+  }
+  if (!resp.ok) {
+    const msg = (data && (data.detail || data.message)) || `HTTP ${resp.status}`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function toast(message, kind = "info") {
+  const stack = $("#toastStack");
+  const el = document.createElement("div");
+  el.className = `toast is-${kind}`;
+  el.textContent = message;
+  stack.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 3600);
+}
+
+function escHtml(v) {
+  return String(v ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function fmtNum(v, digits = 3) {
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+  const n = Number(v);
+  if (Math.abs(n) >= 1e6 || (Math.abs(n) > 0 && Math.abs(n) < 1e-4)) {
+    return n.toExponential(3);
+  }
+  return n.toFixed(digits);
+}
+
+function fmtTimeShort(iso) {
+  if (!iso) return "—";
+  const m = String(iso).match(/T(\d{2}:\d{2}:\d{2})/);
+  return m ? m[1] : String(iso).slice(0, 19);
+}
+
+function normalizeRowSelector(pk) {
+  if (!pk || typeof pk !== "object") return { mode: "empty" };
+  if (pk.mode === "empty") return { mode: "empty" };
+  if (pk.mode === "all") return { mode: "all" };
+  if (pk.mode === "rows") {
+    const pks = Array.isArray(pk.pks) ? pk.pks.filter((x) => x && Object.keys(x).length > 0) : [];
+    return pks.length ? { mode: "rows", pks } : { mode: "empty" };
+  }
+  return Object.keys(pk).length ? { mode: "rows", pks: [pk] } : { mode: "empty" };
+}
+
+function formatPkShort(pk) {
+  const norm = normalizeRowSelector(pk);
+  if (norm.mode === "empty") return "[]";
+  if (norm.mode === "all") return "[*]";
+  const pks = norm.pks || [];
+  const one = (obj) => Object.entries(obj).map(([k, v]) => `${k}=${v}`).join(",");
+  if (pks.length === 1) return one(pks[0]);
+  return `[${pks.length}] ${pks.slice(0, 2).map(one).join("; ")}${pks.length > 2 ? "..." : ""}`;
+}
+
+function fmtVec(vec, digits = 3) {
+  if (!Array.isArray(vec)) {
+    return vec === null || vec === undefined ? "—" : `[${fmtNum(vec, digits)}]`;
+  }
+  if (vec.length === 0) return "[]";
+  if (vec.length === 1) return `[${fmtNum(vec[0], digits)}]`;
+  const head = vec.slice(0, 2).map((v) => fmtNum(v, 2)).join(", ");
+  return `[${vec.length}] ${head}${vec.length > 2 ? ", …" : ""}`;
+}
+
+function fmtVecFull(vec) {
+  if (!Array.isArray(vec)) return vec === null || vec === undefined ? "—" : `[${vec}]`;
+  return `[${vec.map((v) => (v === null || v === undefined ? "None" : fmtNum(v, 4))).join(", ")}]`;
+}
+
+function statusBadgeHtml(status) {
+  const map = {
+    ok: ["badge-ok", I18N.t("status.ok")],
+    error: ["badge-danger", I18N.t("status.error")],
+    idle: ["badge-muted", I18N.t("status.idle")],
+    disabled: ["badge-muted", I18N.t("status.disabled")],
+  };
+  const [cls, label] = map[status] || ["badge-muted", status || "—"];
+  return `<span class="badge ${cls}">${escHtml(label)}</span>`;
+}
+
+const PYTHON_KEYWORDS = new Set([
+  "False", "None", "True", "and", "as", "assert", "async", "await", "break",
+  "class", "continue", "def", "del", "elif", "else", "except", "finally",
+  "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal",
+  "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
+]);
+
+function isValidPythonVarName(name) {
+  const s = String(name || "").trim();
+  if (!s || PYTHON_KEYWORDS.has(s)) return false;
+  return /^[\p{L}_][\p{L}\p{N}_]*$/u.test(s);
+}
+
+function roleLabel(role) {
+  if (role === "write") return I18N.t("role.write");
+  if (role === "readwrite") return I18N.t("role.readwrite");
+  return I18N.t("role.read");
+}
+
+function roleBadgeClass(role) {
+  if (role === "write") return "badge-accent";
+  if (role === "readwrite") return "badge-ok";
+  return "badge-muted";
+}
+
+function openConfirm(message, onConfirm) {
+  state.confirmCb = onConfirm;
+  $("#confirmMessage").textContent = message;
+  $("#confirmModal").classList.remove("hidden");
+  // 默认聚焦取消按钮，防止误触高危操作
+  $("#btnConfirmCancel").focus();
+}
+
+function closeConfirm() {
+  state.confirmCb = null;
+  $("#confirmModal").classList.add("hidden");
+}
+
+/* ---------------- 主题与语言 ---------------- */
+
+function applyTheme(themeName) {
+  const valid = [
+    "slate-daylight",
+    "minimalist-light",
+    "precision-dark",
+    "ocean-slate",
+    "sci-fi-cyan",
+    "nord-dark",
+  ];
+  const chosen = valid.includes(themeName) ? themeName : "slate-daylight";
+  document.documentElement.setAttribute("data-theme", chosen);
+  localStorage.setItem("formula_theme", chosen);
+  $("#themeSelect").value = chosen;
+  drawTrendChart();
+}
+
+function switchView(viewName, pushHistory = true) {
+  state.view = viewName === "monitor" ? "monitor" : "definitions";
+  $$(".mode-tab").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.view === state.view);
+  });
+  $("#viewDefinitions").classList.toggle("is-active", state.view === "definitions");
+  $("#viewMonitor").classList.toggle("is-active", state.view === "monitor");
+  if (pushHistory) {
+    const targetUrl = state.view === "monitor" ? "/monitor" : "/definitions";
+    if (window.location.pathname !== targetUrl) {
+      window.history.pushState({}, "", targetUrl);
+    }
+  }
+  if (state.view === "monitor") {
+    refreshMonitor().then(() => {
+      requestAnimationFrame(drawTrendChart);
+    });
+    startMonitorPolling();
+  } else {
+    stopMonitorPolling();
+  }
+}
+
+/* ---------------- 数据加载与 KPI 更新 ---------------- */
+
+async function ensureWorkspaceDatabases(force = false) {
+  if (!force && state.dbCache.databases.length > 0) return state.dbCache.databases;
+  const res = await apiFetch("/api/workspace/databases?include_hidden=false");
+  state.dbCache.databases = res.items || [];
+  return state.dbCache.databases;
+}
+
+async function ensureDbTables(dbPath) {
+  if (!dbPath) return [];
+  if (state.dbCache.tablesByDb[dbPath]) return state.dbCache.tablesByDb[dbPath];
+  const k = `tbl:${dbPath}`;
+  if (state.dbCache.loadingKeys.has(k)) return [];
+  state.dbCache.loadingKeys.add(k);
+  try {
+    const res = await apiFetch(`/api/workspace/tables?db_path=${encodeURIComponent(dbPath)}`);
+    state.dbCache.tablesByDb[dbPath] = res.items || [];
+    return state.dbCache.tablesByDb[dbPath];
+  } catch {
+    state.dbCache.tablesByDb[dbPath] = [];
+    return [];
+  } finally {
+    state.dbCache.loadingKeys.delete(k);
+  }
+}
+
+async function ensureTableDetail(dbPath, tableName) {
+  if (!dbPath || !tableName) return null;
+  const key = `${dbPath}::${tableName}`;
+  if (state.dbCache.tableDataByKey[key]) return state.dbCache.tableDataByKey[key];
+  const lk = `rows:${key}`;
+  if (state.dbCache.loadingKeys.has(lk)) return null;
+  state.dbCache.loadingKeys.add(lk);
+  try {
+    const res = await apiFetch(
+      `/api/workspace/table-rows?db_path=${encodeURIComponent(dbPath)}&table_name=${encodeURIComponent(tableName)}&page=1&page_size=200`
+    );
+    state.dbCache.tableDataByKey[key] = res;
+    return res;
+  } catch {
+    return null;
+  } finally {
+    state.dbCache.loadingKeys.delete(lk);
+  }
+}
+
+async function preloadDraftBindings(draft) {
+  if (!draft || !draft.operands) return;
+  await ensureWorkspaceDatabases();
+  const tasks = [];
+  for (const op of draft.operands) {
+    if (op.db_path) {
+      tasks.push(ensureDbTables(op.db_path));
+      if (op.table_name) {
+        tasks.push(ensureTableDetail(op.db_path, op.table_name));
+      }
+    }
+  }
+  if (tasks.length) {
+    await Promise.all(tasks);
+    if (state.draft && state.draft.id === draft.id) {
+      renderOperandsTable();
+    }
+  }
+}
+
+async function loadMeta() {
+  const [meta] = await Promise.all([
+    apiFetch("/api/meta"),
+    ensureWorkspaceDatabases().catch(() => []),
+  ]);
+  state.meta = meta;
+  const badge = $("#dbPathBadge");
+  badge.textContent = state.meta.formula_db;
+  badge.title = `${state.meta.formula_db}\nWorkspace: ${state.meta.workspace_root}`;
+  renderAppFilters();
+  updateSchedulerUi(state.meta.scheduler);
+}
+
+function updateSchedulerUi(sched) {
+  if (!sched) return;
+  const running = Boolean(sched.running);
+  $("#schedDotTop").classList.toggle("is-running", running);
+  $("#schedLabelTop").textContent = I18N.t(running ? "sched.running" : "sched.stopped");
+  $("#kpiCycles").textContent = String(sched.cycle_count ?? 0);
+}
+
+function updateKpiStrip(summary, sched) {
+  if (summary) {
+    $("#kpiTotal").textContent = String(summary.total ?? 0);
+    $("#kpiEnabled").textContent = String(summary.enabled ?? 0);
+    $("#kpiOk").textContent = String(summary.ok ?? 0);
+    const errEl = $("#kpiError");
+    errEl.textContent = String(summary.error ?? 0);
+    errEl.classList.toggle("text-danger", (summary.error ?? 0) > 0);
+    $("#kpiIdle").textContent = String(summary.idle ?? 0);
+    $("#kpiAvgMs").textContent = fmtNum(summary.avg_duration_ms ?? 0, 2);
+    $("#kpiLastRun").textContent = fmtTimeShort(summary.last_run_at);
+  }
+  if (sched) updateSchedulerUi(sched);
+}
+
+async function refreshDefinitionsData(keepSelection = true) {
+  const [typesRes, monRes] = await Promise.all([
+    apiFetch("/api/types"),
+    apiFetch("/api/monitor"),
+  ]);
+  state.types = typesRes.items || [];
+  state.formulas = monRes.formulas || [];
+  state.monitorData = monRes;
+  updateKpiStrip(monRes.summary, monRes.scheduler);
+  renderTypeFilters();
+  renderTypeTree();
+  renderFormulaList();
+
+  if (keepSelection && state.selectedFormulaId) {
+    const found = state.formulas.find((f) => f.id === state.selectedFormulaId);
+    if (found && !state.isDirty) {
+      loadFormulaIntoEditor(found, false);
+    } else if (!found) {
+      selectFirstVisibleFormula();
+    }
+  } else {
+    selectFirstVisibleFormula();
+  }
+}
+
+function selectFirstVisibleFormula() {
+  const visible = getFilteredDefinitions();
+  if (visible.length > 0) {
+    selectFormula(visible[0].id, true);
+  } else {
+    state.selectedFormulaId = null;
+    state.draft = null;
+    state.isDirty = false;
+    renderEditor();
+  }
+}
+
+function renderAppFilters() {
+  const apps = state.meta.target_apps || [];
+  const fill = (selId) => {
+    const sel = $(selId);
+    const cur = sel.value;
+    sel.innerHTML = `<option value="">${escHtml(I18N.t("filter.allApps"))}</option>` +
+      apps.map((a) => `<option value="${escHtml(a)}">${escHtml(a)}</option>`).join("");
+    if (cur) sel.value = cur;
+  };
+  fill("#defAppFilter");
+  fill("#monAppFilter");
+}
+
+function renderTypeFilters() {
+  const sel = $("#monTypeFilter");
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">${escHtml(I18N.t("filter.allTypes"))}</option>` +
+    state.types.map((t) => `<option value="${t.type_id}">${escHtml(t.name)}</option>`).join("");
+  if (cur) sel.value = cur;
+}
+
+/* ---------------- 左侧分类与公式树 ---------------- */
+
+function renderTypeTree() {
+  const container = $("#typeTreeContainer");
+  const kw = ($("#treeSearchInput").value || "").trim().toLowerCase();
+
+  let html = `
+    <div class="tree-node ${state.selectedTypeId === null ? "is-selected" : ""}" data-type-all="1">
+      <span class="tree-label">${escHtml(I18N.t("tree.all"))}</span>
+      <span class="tree-count">${state.formulas.length}</span>
+    </div>
+  `;
+
+  for (const t of state.types) {
+    const children = state.formulas.filter((f) => f.formula_type === t.type_id);
+    const matchingChildren = kw
+      ? children.filter(
+          (f) =>
+            f.name.toLowerCase().includes(kw) ||
+            f.code.toLowerCase().includes(kw)
+        )
+      : children;
+    const typeMatches = !kw || t.name.toLowerCase().includes(kw) || matchingChildren.length > 0;
+    if (!typeMatches) continue;
+
+    const expanded = kw ? true : state.expandedTypes.has(t.type_id);
+    const isSel = state.selectedTypeId === t.type_id;
+    html += `
+      <div class="tree-node ${isSel ? "is-selected" : ""}" data-type-id="${t.type_id}">
+        <span class="tree-toggle" data-toggle-type="${t.type_id}">${expanded ? "▾" : "▸"}</span>
+        <span class="tree-label" title="${escHtml(t.name)}">${escHtml(t.name)}</span>
+        <span class="tree-ops">
+          <button type="button" class="tree-op-btn" data-edit-type="${t.type_id}" title="${escHtml(I18N.t("tree.editType"))}">✎</button>
+          <button type="button" class="tree-op-btn is-danger" data-clear-type="${t.type_id}" title="${escHtml(I18N.t("tree.clearType"))}">⊘</button>
+          <button type="button" class="tree-op-btn is-danger" data-del-type="${t.type_id}" title="${escHtml(I18N.t("tree.delType"))}">✕</button>
+        </span>
+        <span class="tree-count">${children.length}</span>
+      </div>
+    `;
+    if (expanded) {
+      for (const f of matchingChildren) {
+        const fSel = state.selectedFormulaId === f.id;
+        html += `
+          <div class="tree-node tree-node-child ${fSel ? "is-selected" : ""}" data-tree-fid="${f.id}">
+            <span class="tree-label" title="${escHtml(f.code)} · ${escHtml(f.name)}">${escHtml(f.name)}</span>
+            <span class="mono-muted">${escHtml(f.code)}</span>
+          </div>
+        `;
+      }
+    }
+  }
+  container.innerHTML = html;
+}
+
+/* ---------------- 公式定义高密度主表 ---------------- */
+
+function getFilteredDefinitions() {
+  const app = $("#defAppFilter").value;
+  const en = $("#defEnableFilter").value;
+  const kw = ($("#defSearchInput").value || "").trim().toLowerCase();
+
+  const list = state.formulas.filter((f) => {
+    if (state.selectedTypeId !== null && f.formula_type !== state.selectedTypeId) return false;
+    if (app && f.target_app !== app) return false;
+    if (en === "enabled" && !f.enabled) return false;
+    if (en === "disabled" && f.enabled) return false;
+    if (kw) {
+      const hay = `${f.code} ${f.name} ${f.formula_string} ${f.target_app}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
+  const { key, dir } = state.defSort;
+  const mul = dir === "desc" ? -1 : 1;
+  list.sort((a, b) => {
+    let va, vb;
+    if (key === "status") {
+      va = a.runtime ? a.runtime.status : "";
+      vb = b.runtime ? b.runtime.status : "";
+    } else {
+      va = a[key];
+      vb = b[key];
+    }
+    if (typeof va === "number" && typeof vb === "number") return (va - vb) * mul;
+    return String(va ?? "").localeCompare(String(vb ?? "")) * mul;
+  });
+  return list;
+}
+
+function updateSortIndicators(tableSel, attrName, sortState) {
+  $$(tableSel + " th.sortable").forEach((th) => {
+    const k = th.getAttribute(attrName);
+    th.classList.toggle("sort-asc", k === sortState.key && sortState.dir === "asc");
+    th.classList.toggle("sort-desc", k === sortState.key && sortState.dir === "desc");
+  });
+}
+
+function renderFormulaList() {
+  const tbody = $("#formulaListBody");
+  updateSortIndicators("#formulaListTable", "data-sort-def", state.defSort);
+  const rows = getFilteredDefinitions();
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="13" class="empty-cell">—</td></tr>`;
+    return;
+  }
+
+  const appOpts = (cur) => {
+    const list = [...new Set([...(state.meta.target_apps || []), cur].filter(Boolean))];
+    return list
+      .map((a) => `<option value="${escHtml(a)}" ${a === cur ? "selected" : ""}>${escHtml(a)}</option>`)
+      .join("");
+  };
+  const typeOpts = (cur) =>
+    state.types
+      .map((t) => `<option value="${t.type_id}" ${t.type_id === cur ? "selected" : ""}>${escHtml(t.name)}</option>`)
+      .join("");
+
+  tbody.innerHTML = rows
+    .map((f) => {
+      const isSel = f.id === state.selectedFormulaId;
+      const isChk = state.checkedFormulaIds.has(f.id);
+      const st = f.runtime ? f.runtime.status : f.enabled ? "idle" : "disabled";
+      return `
+        <tr data-fid="${f.id}" class="${isSel ? "is-selected" : ""}">
+          <td class="col-check"><input type="checkbox" class="row-chk" data-chk-fid="${f.id}" ${isChk ? "checked" : ""} /></td>
+          <td class="col-id mono">${f.id}</td>
+          <td class="col-code cell-edit"><input type="text" class="mono" data-inline="code" data-fid="${f.id}" value="${escHtml(f.code)}" /></td>
+          <td class="col-name cell-edit"><input type="text" data-inline="name" data-fid="${f.id}" value="${escHtml(f.name)}" /></td>
+          <td class="col-app cell-edit"><select data-inline="target_app" data-fid="${f.id}">${appOpts(f.target_app)}</select></td>
+          <td class="col-type cell-edit"><select data-inline="formula_type" data-fid="${f.id}">${typeOpts(f.formula_type)}</select></td>
+          <td class="col-upd cell-edit">
+            <select data-inline="update_type" data-fid="${f.id}">
+              <option value="1" ${f.update_type === 1 ? "selected" : ""}>${escHtml(I18N.t("upd.periodic"))}</option>
+              <option value="0" ${f.update_type === 0 ? "selected" : ""}>${escHtml(I18N.t("upd.manual"))}</option>
+              <option value="2" ${f.update_type === 2 ? "selected" : ""}>${escHtml(I18N.t("upd.trigger"))}</option>
+            </select>
+          </td>
+          <td class="col-period cell-edit"><input type="number" class="num" min="1" data-inline="update_time" data-fid="${f.id}" value="${f.update_time}" /></td>
+          <td class="col-order cell-edit"><input type="number" class="num" data-inline="compute_order" data-fid="${f.id}" value="${f.compute_order}" /></td>
+          <td class="col-expr mono" title="${escHtml(f.formula_string)}">${escHtml(f.formula_string)}</td>
+          <td class="col-ops num">${f.val_num}</td>
+          <td class="col-en"><input type="checkbox" data-inline="enabled" data-fid="${f.id}" ${f.enabled ? "checked" : ""} /></td>
+          <td class="col-st">${statusBadgeHtml(st)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+/* ---------------- 下区公式编辑器与操作数绑定 ---------------- */
+
+function selectFormula(formulaId, force = false) {
+  if (!force && state.selectedFormulaId === formulaId) return;
+  const f = state.formulas.find((item) => item.id === formulaId);
+  if (!f) return;
+  if (!force && state.isDirty && state.selectedFormulaId && state.selectedFormulaId !== formulaId) {
+    openConfirm(I18N.t("confirm.unsavedSwitch"), () => {
+      state.isDirty = false;
+      selectFormula(formulaId, true);
+    });
+    return;
+  }
+  state.selectedFormulaId = f.id;
+  loadFormulaIntoEditor(f, true);
+  renderTypeTree();
+  renderFormulaList();
+}
+
+function loadFormulaIntoEditor(f, resetPreview = true) {
+  state.draft = JSON.parse(JSON.stringify(f));
+  state.isDirty = false;
+  state.editorErrorLine = null;
+  state.varRenameOrigin = {};
+  for (const op of state.draft.operands || []) {
+    state.varRenameOrigin[op.slot_index] = (op.var_name || "").trim();
+  }
+  if (resetPreview) state.previewMap = {};
+  renderEditor();
+  preloadDraftBindings(state.draft);
+}
+
+/* ---------------- 零依赖 Python 语法高亮与行号槽引擎 ---------------- */
+
+const PY_BUILTIN_FUNCS = new Set([
+  "abs", "all", "any", "bool", "dict", "enumerate", "filter", "float",
+  "int", "len", "list", "map", "max", "min", "pow", "range", "round",
+  "set", "sorted", "str", "sum", "tuple", "zip",
+]);
+
+function highlightPythonLine(line, boundVars) {
+  let out = "";
+  let i = 0;
+  const n = line.length;
+  while (i < n) {
+    const ch = line[i];
+    // 注释
+    if (ch === "#") {
+      out += `<span class="tok-com">${escHtml(line.slice(i))}</span>`;
+      break;
+    }
+    // 字符串
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      let j = i + 1;
+      while (j < n) {
+        if (line[j] === "\\" && j + 1 < n) {
+          j += 2;
+          continue;
+        }
+        if (line[j] === q) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out += `<span class="tok-str">${escHtml(line.slice(i, j))}</span>`;
+      i = j;
+      continue;
+    }
+    // 数字
+    if ((ch >= "0" && ch <= "9") || (ch === "." && i + 1 < n && line[i + 1] >= "0" && line[i + 1] <= "9")) {
+      let j = i;
+      while (j < n && /[0-9a-fA-FxXoObBeE._+-]/.test(line[j])) {
+        if ((line[j] === "+" || line[j] === "-") && j > i && line[j - 1].toLowerCase() !== "e") break;
+        j += 1;
+      }
+      out += `<span class="tok-num">${escHtml(line.slice(i, j))}</span>`;
+      i = j;
+      continue;
+    }
+    // 标识符 / 关键字 / 绑定变量 / 内置函数
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < n && /[A-Za-z0-9_]/.test(line[j])) j += 1;
+      const word = line.slice(i, j);
+      const isAttr = i > 0 && line[i - 1] === ".";
+      if (!isAttr && PYTHON_KEYWORDS.has(word)) {
+        out += `<span class="tok-kw">${escHtml(word)}</span>`;
+      } else if (!isAttr && boundVars.has(word)) {
+        out += `<span class="tok-var">${escHtml(word)}</span>`;
+      } else if (PY_BUILTIN_FUNCS.has(word) && line[j] === "(") {
+        out += `<span class="tok-fn">${escHtml(word)}</span>`;
+      } else {
+        out += escHtml(word);
+      }
+      i = j;
+      continue;
+    }
+    out += escHtml(ch);
+    i += 1;
+  }
+  return out || " ";
+}
+
+function syncCodeEditorView() {
+  const ta = $("#formulaExprInput");
+  const hi = $("#codeHighlight");
+  const gutter = $("#codeGutter");
+  if (!ta || !hi || !gutter) return;
+  const code = ta.value || "";
+  const lines = code.split("\n");
+  const boundVars = new Set(
+    ((state.draft && state.draft.operands) || [])
+      .map((o) => (o.var_name || "").trim())
+      .filter(Boolean)
+  );
+  const errLn = state.editorErrorLine;
+
+  gutter.innerHTML = lines
+    .map((_, idx) => {
+      const ln = idx + 1;
+      return `<span class="code-gutter-ln ${errLn === ln ? "is-err" : ""}">${ln}</span>`;
+    })
+    .join("");
+
+  hi.innerHTML =
+    lines
+      .map((line, idx) => {
+        const ln = idx + 1;
+        const html = highlightPythonLine(line, boundVars);
+        return errLn === ln ? `<span class="code-line-err">${html}</span>` : html;
+      })
+      .join("\n") + "\n";
+
+  hi.scrollTop = ta.scrollTop;
+  hi.scrollLeft = ta.scrollLeft;
+  gutter.scrollTop = ta.scrollTop;
+  updateCodeCursorPos();
+}
+
+function updateCodeCursorPos() {
+  const ta = $("#formulaExprInput");
+  const el = $("#codeCursorPos");
+  if (!ta || !el) return;
+  const pos = ta.selectionStart ?? 0;
+  const before = (ta.value || "").slice(0, pos);
+  const parts = before.split("\n");
+  el.textContent = `${parts.length}:${parts[parts.length - 1].length + 1}`;
+}
+
+function jumpToCodeLine(lineno) {
+  const ta = $("#formulaExprInput");
+  if (!ta || !lineno || lineno < 1) return;
+  const lines = (ta.value || "").split("\n");
+  const idx = Math.min(lines.length - 1, lineno - 1);
+  let start = 0;
+  for (let i = 0; i < idx; i++) start += lines[i].length + 1;
+  const end = start + (lines[idx] || "").length;
+  ta.focus();
+  ta.setSelectionRange(start, end);
+  ta.scrollTop = Math.max(0, idx * 19.2 - 38);
+  syncCodeEditorView();
+}
+
+function extractLineNoFromError(text) {
+  const m = String(text || "").match(/第\s*(\d+)\s*行|line\s*(\d+)/i);
+  return m ? Number(m[1] || m[2]) : null;
+}
+
+function markDirty(flag = true) {
+  state.isDirty = flag;
+  $("#editorDirtyTag").classList.toggle("hidden", !flag);
+}
+
+function renderVarChips() {
+  if (!state.draft) {
+    $("#varChips").innerHTML = "";
+    return;
+  }
+  const ops = state.draft.operands || [];
+  $("#varChips").innerHTML = ops
+    .filter((op) => (op.var_name || "").trim())
+    .map((op) => {
+      const cls =
+        op.role === "write"
+          ? "chip chip-out"
+          : op.role === "readwrite"
+          ? "chip chip-rw"
+          : "chip";
+      const tip = op.db_path
+        ? `${op.var_name} (${roleLabel(op.role)}) · ${op.db_path} :: ${op.table_name}.${op.column_name} (${formatPkShort(op.pk)})`
+        : `${op.var_name} (${roleLabel(op.role)})`;
+      return `<button type="button" class="${cls}" data-insert="${escHtml(op.var_name)}" title="${escHtml(tip)}">${escHtml(op.var_name)}</button>`;
+    })
+    .join("");
+}
+
+function renderEditor() {
+  const d = state.draft;
+  const exprEl = $("#formulaExprInput");
+  const checkBox = $("#checkOutputBox");
+  const checkBadge = $("#editorCheckBadge");
+  markDirty(state.isDirty);
+
+  if (!d) {
+    $("#editorTitle").textContent = I18N.t("editor.title");
+    exprEl.value = "";
+    exprEl.disabled = true;
+    checkBox.className = "check-output";
+    checkBox.textContent = "—";
+    checkBadge.classList.add("hidden");
+    $("#varChips").innerHTML = "";
+    $("#operandsBody").innerHTML = `<tr><td colspan="9" class="empty-cell">—</td></tr>`;
+    syncCodeEditorView();
+    return;
+  }
+
+  exprEl.disabled = false;
+  $("#editorTitle").textContent = `${d.name} (${d.code})`;
+  if (exprEl.value !== (d.formula_string || "")) {
+    exprEl.value = d.formula_string || "";
+  }
+  $("#chkSyncQualTime").checked = Boolean(d.sync_qual_time);
+  renderVarChips();
+  renderOperandsTable();
+  syncCodeEditorView();
+}
+
+function buildDbSelectOptions(selectedDb) {
+  const dbs = state.dbCache.databases || [];
+  const groups = new Map();
+  for (const item of dbs) {
+    const dir = item.dir || "/";
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push(item);
+  }
+  let html = `<option value="">${escHtml(I18N.t("select.chooseDb"))}</option>`;
+  let found = !selectedDb;
+  for (const [dir, list] of groups.entries()) {
+    html += `<optgroup label="${escHtml(dir)}">`;
+    for (const item of list) {
+      const sel = item.path === selectedDb;
+      if (sel) found = true;
+      html += `<option value="${escHtml(item.path)}" ${sel ? "selected" : ""}>${escHtml(item.name)}</option>`;
+    }
+    html += `</optgroup>`;
+  }
+  if (selectedDb && !found) {
+    html += `<option value="${escHtml(selectedDb)}" selected>${escHtml(selectedDb)}</option>`;
+  }
+  return html;
+}
+
+function buildTableSelectOptions(dbPath, selectedTable) {
+  let html = `<option value="">${escHtml(I18N.t("select.chooseTable"))}</option>`;
+  const tables = dbPath ? state.dbCache.tablesByDb[dbPath] || [] : [];
+  let found = !selectedTable;
+  for (const t of tables) {
+    const sel = t.name === selectedTable;
+    if (sel) found = true;
+    const label = t.chn_name && t.chn_name !== t.name ? `${t.name} · ${t.chn_name}` : t.name;
+    html += `<option value="${escHtml(t.name)}" ${sel ? "selected" : ""}>${escHtml(label)} (${t.row_count})</option>`;
+  }
+  if (selectedTable && !found) {
+    html += `<option value="${escHtml(selectedTable)}" selected>${escHtml(selectedTable)}</option>`;
+  }
+  return html;
+}
+
+function buildRowSelectOptions(dbPath, tableName, selectedPk) {
+  const norm = normalizeRowSelector(selectedPk);
+  const key = dbPath && tableName ? `${dbPath}::${tableName}` : "";
+  const detail = key ? state.dbCache.tableDataByKey[key] : null;
+  const rows = detail ? detail.rows || [] : [];
+  const totalTxt = detail ? ` (${detail.total})` : "";
+
+  let html = `<option value="__EMPTY__" ${norm.mode === "empty" ? "selected" : ""}>${escHtml(I18N.t("select.chooseRow"))}</option>`;
+  html += `<option value="__ALL__" ${norm.mode === "all" ? "selected" : ""}>${escHtml(I18N.t("select.allRows"))}${escHtml(totalTxt)}</option>`;
+
+  let singlePkJson = "";
+  if (norm.mode === "rows" && norm.pks.length > 1) {
+    const label = `${I18N.t("select.selectedRows", { n: norm.pks.length })} ${formatPkShort(norm)}`;
+    html += `<option value="__KEEP_MULTI__" selected>${escHtml(label)}</option>`;
+  } else if (norm.mode === "rows" && norm.pks.length === 1) {
+    singlePkJson = JSON.stringify(norm.pks[0]);
+  }
+
+  let foundSingle = !singlePkJson;
+  for (const r of rows) {
+    const rJson = JSON.stringify(r.pk);
+    const sel = Boolean(singlePkJson && rJson === singlePkJson);
+    if (sel) foundSingle = true;
+    const pkTxt = Object.entries(r.pk).map(([k, v]) => `${k}=${v}`).join(", ");
+    const label = r.row_label && r.row_label !== pkTxt ? `${r.row_label} [${pkTxt}]` : pkTxt;
+    html += `<option value="${escHtml(rJson)}" ${sel ? "selected" : ""}>${escHtml(label)}</option>`;
+  }
+  if (singlePkJson && !foundSingle) {
+    html += `<option value="${escHtml(singlePkJson)}" selected>${escHtml(formatPkShort(norm))}</option>`;
+  }
+  html += `<option value="__MULTI__">${escHtml(I18N.t("select.moreRows"))}</option>`;
+  return html;
+}
+
+function buildColumnSelectOptions(dbPath, tableName, selectedCol) {
+  let html = `<option value="">${escHtml(I18N.t("select.chooseCol"))}</option>`;
+  const key = dbPath && tableName ? `${dbPath}::${tableName}` : "";
+  const detail = key ? state.dbCache.tableDataByKey[key] : null;
+  const cols = detail ? detail.columns || [] : [];
+  const numCols = cols.filter((c) => c.is_numeric);
+  const otherCols = cols.filter((c) => !c.is_numeric);
+  let found = !selectedCol;
+
+  const fmtCol = (c) => {
+    const chn = c.chn_name && c.chn_name !== c.name ? ` · ${c.chn_name}` : "";
+    const tp = c.sqlite_type ? ` (${c.sqlite_type})` : "";
+    return `${c.name}${chn}${tp}`;
+  };
+
+  if (numCols.length) {
+    html += `<optgroup label="${escHtml(I18N.t("select.numericGroup"))}">`;
+    for (const c of numCols) {
+      const sel = c.name === selectedCol;
+      if (sel) found = true;
+      html += `<option value="${escHtml(c.name)}" ${sel ? "selected" : ""}>${escHtml(fmtCol(c))}</option>`;
+    }
+    html += `</optgroup>`;
+  }
+  if (otherCols.length) {
+    html += `<optgroup label="${escHtml(I18N.t("select.otherGroup"))}">`;
+    for (const c of otherCols) {
+      const sel = c.name === selectedCol;
+      if (sel) found = true;
+      html += `<option value="${escHtml(c.name)}" ${sel ? "selected" : ""}>${escHtml(fmtCol(c))}</option>`;
+    }
+    html += `</optgroup>`;
+  }
+  if (selectedCol && !found) {
+    html += `<option value="${escHtml(selectedCol)}" selected>${escHtml(selectedCol)}</option>`;
+  }
+  return html;
+}
+
+function validateAllVarCellsInDom() {
+  if (!state.draft) return true;
+  const counts = {};
+  for (const op of state.draft.operands || []) {
+    const k = (op.var_name || "").trim();
+    if (k) counts[k] = (counts[k] || 0) + 1;
+  }
+  let allValid = true;
+  for (const op of state.draft.operands || []) {
+    const k = (op.var_name || "").trim();
+    const bad = !isValidPythonVarName(k);
+    const dup = !bad && counts[k] > 1;
+    if (bad || dup) allValid = false;
+    const inp = $(`#operandsBody input[data-op-field="var_name"][data-slot="${op.slot_index}"]`);
+    if (inp) {
+      const td = inp.closest("td");
+      td.classList.toggle("is-invalid", bad || dup);
+      td.title = bad ? I18N.t("editor.varInvalid") : dup ? I18N.t("editor.varDuplicate") : "";
+    }
+  }
+  return allValid;
+}
+
+function renderOperandsTable() {
+  const tbody = $("#operandsBody");
+  const d = state.draft;
+  if (!d || !d.operands || !d.operands.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-cell">—</td></tr>`;
+    return;
+  }
+  const rtSnaps = Object.fromEntries(
+    ((d.runtime && d.runtime.operand_snapshot) || []).map((s) => [s.slot_index, s])
+  );
+  const nameCounts = {};
+  for (const op of d.operands) {
+    const k = (op.var_name || "").trim();
+    if (k) nameCounts[k] = (nameCounts[k] || 0) + 1;
+  }
+
+  tbody.innerHTML = d.operands
+    .map((op) => {
+      const slot = op.slot_index;
+      const vname = (op.var_name || "").trim();
+      const role = op.role || "read";
+      const isWritable = role === "write" || role === "readwrite";
+      const badName = !isValidPythonVarName(vname);
+      const dupName = !badName && nameCounts[vname] > 1;
+      const varErrTip = badName
+        ? I18N.t("editor.varInvalid")
+        : dupName
+        ? I18N.t("editor.varDuplicate")
+        : "";
+      const pv = state.previewMap[slot] || rtSnaps[slot];
+      let liveHtml = "—";
+      let liveTip = "";
+      if (pv) {
+        const vb = Array.isArray(pv.values_before) ? pv.values_before : pv.value_before;
+        const va = Array.isArray(pv.values_after) ? pv.values_after : pv.value_after;
+        if (!pv.ok && pv.error) {
+          liveHtml = `<span class="text-danger" title="${escHtml(pv.error)}">ERR</span>`;
+          liveTip = pv.error;
+        } else if (isWritable && va !== null && va !== undefined) {
+          liveHtml = `<span class="vec-trigger" data-inspect-def-slot="${slot}"><strong>${escHtml(fmtVec(va, 3))}</strong></span>`;
+          liveTip = `${fmtVecFull(vb)} → ${fmtVecFull(va)}`;
+        } else {
+          liveHtml = `<span class="vec-trigger" data-inspect-def-slot="${slot}">${escHtml(fmtVec(vb, 3))}</span>`;
+          liveTip = fmtVecFull(vb);
+        }
+      }
+      const origName = state.varRenameOrigin[slot] || "";
+      const canSyncRename =
+        Boolean(origName && vname && origName !== vname && !badName && !dupName) &&
+        new RegExp(`\\b${origName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(d.formula_string || "");
+
+      return `
+        <tr data-slot="${slot}">
+          <td class="col-var cell-edit ${badName || dupName ? "is-invalid" : ""}" title="${escHtml(varErrTip)}">
+            <input type="text" class="mono" data-op-field="var_name" data-slot="${slot}" value="${escHtml(op.var_name || "")}" />
+          </td>
+          <td class="col-role cell-edit">
+            <select data-op-field="role" data-slot="${slot}">
+              <option value="read" ${role === "read" ? "selected" : ""}>${escHtml(I18N.t("role.read"))}</option>
+              <option value="write" ${role === "write" ? "selected" : ""}>${escHtml(I18N.t("role.write"))}</option>
+              <option value="readwrite" ${role === "readwrite" ? "selected" : ""}>${escHtml(I18N.t("role.readwrite"))}</option>
+            </select>
+          </td>
+          <td class="col-db cell-edit" title="${escHtml(op.db_path || "")}">
+            <select data-op-field="db_path" data-slot="${slot}">${buildDbSelectOptions(op.db_path || "")}</select>
+          </td>
+          <td class="col-tbl cell-edit">
+            <select data-op-field="table_name" data-slot="${slot}" ${!op.db_path ? "disabled" : ""}>${buildTableSelectOptions(op.db_path || "", op.table_name || "")}</select>
+          </td>
+          <td class="col-pk cell-edit">
+            <select data-op-field="row_pk" data-slot="${slot}" ${!op.db_path || !op.table_name ? "disabled" : ""}>${buildRowSelectOptions(op.db_path || "", op.table_name || "", op.pk)}</select>
+          </td>
+          <td class="col-col cell-edit">
+            <select data-op-field="column_name" data-slot="${slot}" ${!op.db_path || !op.table_name ? "disabled" : ""}>${buildColumnSelectOptions(op.db_path || "", op.table_name || "", op.column_name || "")}</select>
+          </td>
+          <td class="col-def cell-edit"><input type="number" step="any" class="num" data-op-field="default_value" data-slot="${slot}" value="${op.default_value ?? ""}" /></td>
+          <td class="col-val num" title="${escHtml(liveTip)}">${liveHtml}</td>
+          <td class="col-act">
+            <div class="row-inline-actions">
+              ${canSyncRename ? `<button type="button" class="mini-btn sync-rename-btn" data-sync-rename="${slot}" title="${escHtml(I18N.t("action.syncRename"))}">⇄</button>` : ""}
+              <button type="button" class="mini-btn" data-pick-slot="${slot}">${escHtml(I18N.t("action.pick"))}</button>
+              ${d.operands.length > 1 ? `<button type="button" class="mini-btn is-danger" data-del-slot="${slot}">✕</button>` : ""}
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function insertIntoExpr(text) {
+  const el = $("#formulaExprInput");
+  if (!state.draft || el.disabled) return;
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? el.value.length;
+  const before = el.value.slice(0, start);
+  const after = el.value.slice(end);
+  el.value = before + text + after;
+  const nextPos = start + text.length;
+  el.setSelectionRange(nextPos, nextPos);
+  el.focus();
+  state.draft.formula_string = el.value;
+  markDirty(true);
+  syncCodeEditorView();
+}
+
+/* ---------------- 保存、校核、试算与公式 CRUD ---------------- */
+
+async function saveDraft() {
+  if (!state.draft) return;
+  if (!validateAllVarCellsInDom()) {
+    toast(I18N.t("editor.varInvalid"), "error");
+    return;
+  }
+  try {
+    const payload = {
+      code: state.draft.code,
+      name: state.draft.name,
+      target_app: state.draft.target_app,
+      formula_type: Number(state.draft.formula_type),
+      update_type: Number(state.draft.update_type),
+      update_time: Math.max(1, Number(state.draft.update_time || 5)),
+      trigger_time: Math.max(0, Number(state.draft.trigger_time || 0)),
+      compute_order: Number(state.draft.compute_order || 100),
+      formula_string: state.draft.formula_string,
+      val_num: state.draft.operands.length,
+      enabled: Boolean(state.draft.enabled),
+      sync_qual_time: Boolean(state.draft.sync_qual_time),
+      description: state.draft.description || "",
+      operands: state.draft.operands,
+    };
+    const saved = await apiFetch(`/api/formulas/${state.draft.id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    state.draft = saved;
+    state.editorErrorLine = null;
+    state.varRenameOrigin = {};
+    for (const op of saved.operands || []) {
+      state.varRenameOrigin[op.slot_index] = (op.var_name || "").trim();
+    }
+    markDirty(false);
+    toast(I18N.t("toast.saved", { code: saved.code }), "ok");
+    await refreshDefinitionsData(true);
+    refreshDepsBadge();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function checkDraft() {
+  if (!state.draft) return;
+  const checkBox = $("#checkOutputBox");
+  const badge = $("#editorCheckBadge");
+  try {
+    const res = await apiFetch("/api/formulas/validate", {
+      method: "POST",
+      body: JSON.stringify({ formula: state.draft, check_databases: true }),
+    });
+    badge.classList.remove("hidden", "badge-ok", "badge-danger");
+    if (res.valid) {
+      state.editorErrorLine = null;
+      badge.classList.add("badge-ok");
+      badge.textContent = I18N.t("editor.checkPass");
+      checkBox.className = "check-output is-ok";
+      const warnLines = (res.warnings || []).map((w) => `[WARN] ${w}`);
+      checkBox.textContent = [I18N.t("editor.checkPass"), ...warnLines].join("\n");
+    } else {
+      state.editorErrorLine = extractLineNoFromError(res.errors.join("\n"));
+      badge.classList.add("badge-danger");
+      badge.textContent = I18N.t("editor.checkFail", { n: res.errors.length });
+      checkBox.className = "check-output is-err";
+      checkBox.textContent = res.errors.join("\n");
+    }
+    syncCodeEditorView();
+  } catch (err) {
+    checkBox.className = "check-output is-err";
+    checkBox.textContent = err.message;
+  }
+}
+
+async function previewDraft() {
+  if (!state.draft) return;
+  const checkBox = $("#checkOutputBox");
+  try {
+    const res = await apiFetch("/api/formulas/preview", {
+      method: "POST",
+      body: JSON.stringify({ formula: state.draft }),
+    });
+    state.previewMap = Object.fromEntries((res.operands || []).map((s) => [s.slot_index, s]));
+    renderOperandsTable();
+    if (res.ok) {
+      state.editorErrorLine = null;
+      checkBox.className = "check-output is-ok";
+      const outSummary = Object.entries(res.outputs || {})
+        .map(([k, v]) => `${k} = ${fmtVec(v, 4)}`)
+        .join(", ");
+      checkBox.textContent = `${outSummary || fmtNum(res.output_value, 4)} (${res.duration_ms} ms)`;
+    } else {
+      state.editorErrorLine = res.error_lineno || extractLineNoFromError(res.error);
+      checkBox.className = "check-output is-err";
+      checkBox.textContent = res.error;
+    }
+    syncCodeEditorView();
+  } catch (err) {
+    checkBox.className = "check-output is-err";
+    checkBox.textContent = err.message;
+  }
+}
+
+async function calcSelectedAndWrite() {
+  if (!state.draft) return;
+  if (state.isDirty) {
+    await saveDraft();
+    if (state.isDirty) return;
+  }
+  try {
+    const res = await apiFetch(`/api/formulas/${state.draft.id}/calc`, {
+      method: "POST",
+      body: JSON.stringify({ write_back: true }),
+    });
+    state.previewMap = Object.fromEntries((res.operands || []).map((s) => [s.slot_index, s]));
+    const checkBox = $("#checkOutputBox");
+    if (res.ok) {
+      state.editorErrorLine = null;
+      checkBox.className = "check-output is-ok";
+      const outSummary = Object.entries(res.outputs || {})
+        .map(([k, v]) => `${k} = ${fmtVec(v, 4)}`)
+        .join(", ");
+      const writeTag = res.written ? "WRITE" : "NOOP";
+      checkBox.textContent = `[${writeTag}] ${outSummary || fmtNum(res.output_value, 4)} (${res.duration_ms} ms)`;
+      toast(
+        I18N.t(res.written ? "toast.calcOk" : "toast.calcNoChange", {
+          code: res.code,
+          val: outSummary || fmtNum(res.output_value, 4),
+        }),
+        "ok"
+      );
+    } else {
+      state.editorErrorLine = res.error_lineno || extractLineNoFromError(res.error);
+      checkBox.className = "check-output is-err";
+      checkBox.textContent = res.error;
+      toast(res.error, "error");
+    }
+    syncCodeEditorView();
+    await refreshDefinitionsData(true);
+    renderOperandsTable();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function createNewFormula() {
+  const defaultType = state.selectedTypeId ?? (state.types[0] ? state.types[0].type_id : 1);
+  const defaultApp = $("#defAppFilter").value || "scada";
+  try {
+    const created = await apiFetch("/api/formulas", {
+      method: "POST",
+      body: JSON.stringify({
+        name: I18N.t("action.newFormula"),
+        target_app: defaultApp,
+        formula_type: defaultType,
+        formula_string: "y = x1",
+        val_num: 2,
+        enabled: true,
+        operands: [
+          { slot_index: 1, var_name: "y", role: "write" },
+          { slot_index: 2, var_name: "x1", role: "read" },
+        ],
+      }),
+    });
+    state.expandedTypes.add(created.formula_type);
+    toast(I18N.t("toast.created", { code: created.code }), "ok");
+    await refreshDefinitionsData(false);
+    selectFormula(created.id, true);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+/* ---------------- 多级目录 SQLite 向量拾取弹窗（支持空/单/多行/全表） ---------------- */
+
+function updatePickerPreview() {
+  const p = state.picker;
+  const btn = $("#btnConfirmPicker");
+  const prev = $("#pickerSelectionPreview");
+  const ready = Boolean(p.selectedDb && p.selectedTable && p.selectedCol);
+  btn.disabled = !ready;
+
+  $("#btnPickerAllRows").classList.toggle("btn-primary", p.mode === "all");
+  $("#btnPickerEmptyRows").classList.toggle("btn-primary", p.mode === "empty");
+
+  if (!p.selectedDb) {
+    prev.textContent = "—";
+    return;
+  }
+  const colPart = p.selectedCol ? `.${p.selectedCol}` : "";
+  let rowPart = "[]";
+  if (p.mode === "all") {
+    const tot = p.rowsData ? p.rowsData.total : "*";
+    rowPart = `[* · ${tot}]`;
+  } else if (p.mode === "rows" && p.selectedPks.length > 0) {
+    rowPart = formatPkShort({ mode: "rows", pks: p.selectedPks });
+  }
+  prev.textContent = `${p.selectedDb} :: ${p.selectedTable || "?"}${colPart} ${rowPart}`;
+}
+
+async function openPickerModal(slotIndex) {
+  state.picker.open = true;
+  state.picker.slotIndex = slotIndex;
+  const curOp = (state.draft && state.draft.operands || []).find((o) => o.slot_index === slotIndex);
+  const norm = normalizeRowSelector(curOp ? curOp.pk : null);
+  state.picker.mode = norm.mode;
+  state.picker.selectedPks = norm.mode === "rows" ? JSON.parse(JSON.stringify(norm.pks)) : [];
+  state.picker.selectedCol = (curOp && curOp.column_name) || "";
+  state.picker.selectedDb = (curOp && curOp.db_path) || "";
+  state.picker.selectedTable = (curOp && curOp.table_name) || "";
+
+  const vlabel = curOp ? `${curOp.var_name || `#${slotIndex}`} · ${roleLabel(curOp.role)}` : `#${slotIndex}`;
+  $("#pickerTargetSlot").textContent = vlabel;
+  $("#pickerModal").classList.remove("hidden");
+  updatePickerPreview();
+
+  await loadPickerTree();
+  if (curOp && curOp.db_path) {
+    const parts = curOp.db_path.split("/");
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      state.picker.expandedDirs.add(acc);
+    }
+    renderPickerDbTree();
+    await selectPickerDb(curOp.db_path, curOp.table_name || "", curOp.column_name || "", true);
+  }
+}
+
+function closePickerModal() {
+  state.picker.open = false;
+  $("#pickerModal").classList.add("hidden");
+}
+
+async function loadPickerTree() {
+  const hidden = $("#chkPickerHidden").checked;
+  const res = await apiFetch(`/api/workspace/tree?include_hidden=${hidden}`);
+  state.picker.tree = res.tree;
+  // 默认展开第一级目录便于浏览
+  if (res.tree && res.tree.children) {
+    res.tree.children.forEach((c) => {
+      if (c.type === "dir") state.picker.expandedDirs.add(c.path);
+    });
+  }
+  renderPickerDbTree();
+}
+
+function renderPickerDbTree() {
+  const container = $("#pickerDbTree");
+  const root = state.picker.tree;
+  if (!root) {
+    container.innerHTML = `<div class="empty-cell">—</div>`;
+    return;
+  }
+  const kw = ($("#pickerDbSearch").value || "").trim().toLowerCase();
+
+  function filterNode(node) {
+    if (node.type === "db") {
+      return !kw || node.path.toLowerCase().includes(kw) || node.name.toLowerCase().includes(kw)
+        ? node
+        : null;
+    }
+    const kept = (node.children || []).map(filterNode).filter(Boolean);
+    if (!kw || kept.length > 0 || node.name.toLowerCase().includes(kw)) {
+      return { ...node, children: kept };
+    }
+    return null;
+  }
+
+  const filtered = filterNode(root);
+  if (!filtered || !filtered.children || !filtered.children.length) {
+    container.innerHTML = `<div class="empty-cell">—</div>`;
+    return;
+  }
+
+  const lines = [];
+  function walk(node, depth) {
+    const pad = 6 + depth * 13;
+    if (node.type === "dir") {
+      const expanded = kw ? true : state.picker.expandedDirs.has(node.path);
+      lines.push(`
+        <div class="fs-dir-row" style="padding-left:${pad}px" data-fs-dir="${escHtml(node.path)}">
+          <span>${expanded ? "▾" : "▸"}</span>
+          <span class="fs-name" title="${escHtml(node.path)}">${escHtml(node.name)}</span>
+          <span class="fs-meta">${node.db_count}</span>
+        </div>
+      `);
+      if (expanded) {
+        (node.children || []).forEach((c) => walk(c, depth + 1));
+      }
+    } else {
+      const sel = state.picker.selectedDb === node.path;
+      const kb = node.size_bytes >= 1048576
+        ? `${(node.size_bytes / 1048576).toFixed(1)}M`
+        : `${Math.max(1, Math.round(node.size_bytes / 1024))}K`;
+      lines.push(`
+        <div class="fs-db-row ${sel ? "is-selected" : ""}" style="padding-left:${pad}px" data-fs-db="${escHtml(node.path)}" title="${escHtml(node.path)}">
+          <span class="fs-name">${escHtml(node.name)}</span>
+          <span class="fs-meta">${kb}</span>
+        </div>
+      `);
+    }
+  }
+  filtered.children.forEach((c) => walk(c, 0));
+  container.innerHTML = lines.join("");
+}
+
+async function selectPickerDb(dbPath, preselectTable = "", preselectCol = "", keepSelection = false) {
+  state.picker.selectedDb = dbPath;
+  state.picker.selectedTable = "";
+  state.picker.rowsData = null;
+  if (!keepSelection) {
+    state.picker.mode = "empty";
+    state.picker.selectedPks = [];
+    state.picker.selectedCol = "";
+  }
+  renderPickerDbTree();
+  updatePickerPreview();
+
+  try {
+    const res = await apiFetch(`/api/workspace/tables?db_path=${encodeURIComponent(dbPath)}`);
+    state.picker.tables = res.items || [];
+    state.dbCache.tablesByDb[dbPath] = state.picker.tables;
+    renderPickerTables();
+    if (preselectTable && state.picker.tables.some((t) => t.name === preselectTable)) {
+      await selectPickerTable(preselectTable, 1, preselectCol, keepSelection);
+    } else if (state.picker.tables.length > 0) {
+      await selectPickerTable(state.picker.tables[0].name, 1, "", false);
+    } else {
+      $("#pickerColSelect").innerHTML = "";
+      $("#pickerDataHead").innerHTML = "";
+      $("#pickerDataBody").innerHTML = `<tr><td class="empty-cell">—</td></tr>`;
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderPickerTables() {
+  const kw = ($("#pickerTableSearch").value || "").trim().toLowerCase();
+  const list = state.picker.tables.filter(
+    (t) =>
+      !kw ||
+      t.name.toLowerCase().includes(kw) ||
+      (t.chn_name || "").toLowerCase().includes(kw)
+  );
+  const box = $("#pickerTableList");
+  if (!list.length) {
+    box.innerHTML = `<div class="empty-cell">—</div>`;
+    return;
+  }
+  box.innerHTML = list
+    .map((t) => {
+      const sel = state.picker.selectedTable === t.name;
+      const label = t.chn_name && t.chn_name !== t.name ? `${t.name} (${t.chn_name})` : t.name;
+      return `
+        <div class="tbl-row ${sel ? "is-selected" : ""}" data-pick-table="${escHtml(t.name)}" title="${escHtml(label)}">
+          <span class="fs-name">${escHtml(label)}</span>
+          <span class="fs-meta">${t.row_count >= 0 ? t.row_count : "?"}</span>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function selectPickerTable(tableName, page = 1, preselectCol = "", keepSelection = false) {
+  const switchingTable = state.picker.selectedTable && state.picker.selectedTable !== tableName;
+  state.picker.selectedTable = tableName;
+  state.picker.page = page;
+  if (switchingTable && !keepSelection) {
+    state.picker.mode = "empty";
+    state.picker.selectedPks = [];
+    state.picker.selectedCol = "";
+  }
+  renderPickerTables();
+
+  const search = ($("#pickerRowSearch").value || "").trim();
+  try {
+    const url =
+      `/api/workspace/table-rows?db_path=${encodeURIComponent(state.picker.selectedDb)}` +
+      `&table_name=${encodeURIComponent(tableName)}` +
+      `&search=${encodeURIComponent(search)}&page=${page}&page_size=40`;
+    state.picker.rowsData = await apiFetch(url);
+    const cols = state.picker.rowsData.columns || [];
+    if (preselectCol && cols.some((c) => c.name === preselectCol)) {
+      state.picker.selectedCol = preselectCol;
+    } else if (!state.picker.selectedCol || !cols.some((c) => c.name === state.picker.selectedCol)) {
+      const firstNum = cols.find((c) => c.is_numeric && !c.is_pk) || cols.find((c) => c.is_numeric) || cols[0];
+      state.picker.selectedCol = firstNum ? firstNum.name : "";
+    }
+    renderPickerColSelect();
+    renderPickerGrid();
+    updatePickerPreview();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderPickerColSelect() {
+  const sel = $("#pickerColSelect");
+  const data = state.picker.rowsData;
+  if (!data) {
+    sel.innerHTML = "";
+    return;
+  }
+  const cols = data.columns || [];
+  const numCols = cols.filter((c) => c.is_numeric);
+  const otherCols = cols.filter((c) => !c.is_numeric);
+  let html = "";
+  if (numCols.length) {
+    html += `<optgroup label="${escHtml(I18N.t("select.numericGroup"))}">`;
+    for (const c of numCols) {
+      html += `<option value="${escHtml(c.name)}" ${c.name === state.picker.selectedCol ? "selected" : ""}>${escHtml(c.name)} (${escHtml(c.sqlite_type || "NUM")})</option>`;
+    }
+    html += `</optgroup>`;
+  }
+  if (otherCols.length) {
+    html += `<optgroup label="${escHtml(I18N.t("select.otherGroup"))}">`;
+    for (const c of otherCols) {
+      html += `<option value="${escHtml(c.name)}" ${c.name === state.picker.selectedCol ? "selected" : ""}>${escHtml(c.name)}</option>`;
+    }
+    html += `</optgroup>`;
+  }
+  sel.innerHTML = html;
+}
+
+function renderPickerGrid() {
+  const data = state.picker.rowsData;
+  const thead = $("#pickerDataHead");
+  const tbody = $("#pickerDataBody");
+  if (!data) {
+    thead.innerHTML = "";
+    tbody.innerHTML = `<tr><td class="empty-cell">—</td></tr>`;
+    return;
+  }
+  $("#pickerPageInfo").textContent = `${data.page} / ${data.total_pages} (${data.total})`;
+  $("#btnPickerPrev").disabled = data.page <= 1;
+  $("#btnPickerNext").disabled = data.page >= data.total_pages;
+
+  const cols = data.columns || [];
+  const pickedSet = new Set(state.picker.selectedPks.map((p) => JSON.stringify(p)));
+  const pageAllChecked =
+    state.picker.mode === "all" ||
+    (data.rows.length > 0 && data.rows.every((r) => pickedSet.has(JSON.stringify(r.pk))));
+
+  thead.innerHTML =
+    `<tr><th class="col-check"><input type="checkbox" id="chkPickerPageAll" ${pageAllChecked ? "checked" : ""} /></th>` +
+    cols
+      .map((c) => {
+        const title = c.chn_name && c.chn_name !== c.name ? `${c.name} · ${c.chn_name}` : c.name;
+        const cls = [c.is_numeric ? "num" : "", c.name === state.picker.selectedCol ? "text-ok" : ""]
+          .filter(Boolean)
+          .join(" ");
+        return `<th class="${cls}" title="${escHtml(title)} [${escHtml(c.sqlite_type)}]">${escHtml(c.name)}</th>`;
+      })
+      .join("") +
+    "</tr>";
+
+  if (!data.rows || !data.rows.length) {
+    tbody.innerHTML = `<tr><td colspan="${cols.length + 1}" class="empty-cell">—</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = data.rows
+    .map((row, rIdx) => {
+      const pkJson = JSON.stringify(row.pk);
+      const rowSelected = state.picker.mode === "all" || pickedSet.has(pkJson);
+      return (
+        `<tr class="${rowSelected ? "is-selected" : ""}">` +
+        `<td class="col-check"><input type="checkbox" data-pick-row-idx="${rIdx}" ${rowSelected ? "checked" : ""} /></td>` +
+        cols
+          .map((c) => {
+            const val = row.values[c.name];
+            const isPickedCell = rowSelected && c.name === state.picker.selectedCol;
+            const cls = [
+              c.is_numeric ? "num" : "",
+              "pickable-cell",
+              isPickedCell ? "is-picked" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const text = val === null || val === undefined ? "NULL" : String(val);
+            return `<td class="${cls}" data-row-idx="${rIdx}" data-col-name="${escHtml(c.name)}" title="${escHtml(text)}">${escHtml(text)}</td>`;
+          })
+          .join("") +
+        "</tr>"
+      );
+    })
+    .join("");
+}
+
+function confirmPickerSelection() {
+  const p = state.picker;
+  if (!state.draft || !p.selectedDb || !p.selectedTable || !p.selectedCol) return;
+  const op = state.draft.operands.find((o) => o.slot_index === p.slotIndex);
+  if (op) {
+    op.db_path = p.selectedDb;
+    op.table_name = p.selectedTable;
+    op.column_name = p.selectedCol;
+    if (p.mode === "all") {
+      op.pk = { mode: "all" };
+      op.display_name = `${p.selectedTable}.${p.selectedCol}[*]`;
+    } else if (p.mode === "rows" && p.selectedPks.length > 0) {
+      op.pk = { mode: "rows", pks: JSON.parse(JSON.stringify(p.selectedPks)) };
+      op.display_name = `${p.selectedTable}.${p.selectedCol}[${p.selectedPks.length}]`;
+    } else {
+      op.pk = { mode: "empty" };
+      op.display_name = `${p.selectedTable}.${p.selectedCol}[]`;
+    }
+    markDirty(true);
+    renderEditor();
+    preloadDraftBindings(state.draft);
+  }
+  closePickerModal();
+}
+
+/* ---------------- 实时监视视图与 Canvas 2D 趋势图 ---------------- */
+
+async function refreshMonitor() {
+  const typeVal = $("#monTypeFilter").value;
+  const appVal = $("#monAppFilter").value;
+  const statusVal = $("#monStatusFilter").value;
+  const kw = ($("#monSearchInput").value || "").trim();
+
+  const qs = new URLSearchParams();
+  if (typeVal) qs.set("formula_type", typeVal);
+  if (appVal) qs.set("target_app", appVal);
+  if (statusVal && statusVal !== "all") qs.set("status", statusVal);
+  if (kw) qs.set("search", kw);
+
+  const data = await apiFetch(`/api/monitor?${qs.toString()}`);
+  state.monitorData = data;
+  updateKpiStrip(data.summary, data.scheduler);
+
+  const list = data.formulas || [];
+  // 默认选中首条异常公式，无异常则选中首条公式（防止右侧检视器首屏空白）
+  if (!state.monSelectedId || !list.some((f) => f.id === state.monSelectedId)) {
+    const firstErr = list.find((f) => f.runtime && f.runtime.status === "error");
+    state.monSelectedId = firstErr ? firstErr.id : list[0] ? list[0].id : null;
+  }
+
+  renderMonitorTable();
+  await refreshMonitorDetail();
+}
+
+function renderMonitorTable() {
+  const tbody = $("#monitorBody");
+  updateSortIndicators("#monitorTable", "data-sort-mon", state.monSort);
+  const rawList = [...(state.monitorData.formulas || [])];
+  if (!rawList.length) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">—</td></tr>`;
+    return;
+  }
+
+  const { key, dir } = state.monSort;
+  const mul = dir === "desc" ? -1 : 1;
+  rawList.sort((a, b) => {
+    const rta = a.runtime || {};
+    const rtb = b.runtime || {};
+    let va, vb;
+    if (key === "status") {
+      va = rta.status || "idle";
+      vb = rtb.status || "idle";
+    } else if (key === "duration_ms") {
+      va = rta.duration_ms ?? -1;
+      vb = rtb.duration_ms ?? -1;
+    } else if (key === "last_run_at") {
+      va = rta.last_epoch_ms ?? 0;
+      vb = rtb.last_epoch_ms ?? 0;
+    } else {
+      va = a[key];
+      vb = b[key];
+    }
+    if (typeof va === "number" && typeof vb === "number") return (va - vb) * mul;
+    return String(va ?? "").localeCompare(String(vb ?? "")) * mul;
+  });
+
+  tbody.innerHTML = rawList
+    .map((f) => {
+      const rt = f.runtime || {};
+      const sel = f.id === state.monSelectedId;
+      const snaps = rt.operand_snapshot || [];
+      const primaryOutSnap = snaps.find((s) => s.role === "write" || s.role === "readwrite");
+      const vecCount = primaryOutSnap ? Number(primaryOutSnap.count || (primaryOutSnap.values_after || []).length || 0) : 0;
+
+      // 多行向量摘要：不再只看 [0]，准确反映全向量变更行数
+      let deltaCls = "";
+      let deltaTxt = "—";
+      if (vecCount > 1 && primaryOutSnap) {
+        const upd = Number(primaryOutSnap.updated_rows || 0);
+        if (upd > 0) {
+          deltaCls = "text-ok";
+          deltaTxt = `${upd}/${vecCount} Δ`;
+        } else {
+          deltaTxt = `0/${vecCount}`;
+        }
+      } else {
+        const hasDelta =
+          rt.prev_output !== null &&
+          rt.prev_output !== undefined &&
+          rt.output_value !== null &&
+          rt.output_value !== undefined;
+        const delta = hasDelta ? Number(rt.output_value) - Number(rt.prev_output) : null;
+        deltaCls = delta === null ? "" : delta > 0 ? "text-ok" : delta < 0 ? "text-warn" : "";
+        deltaTxt = delta === null ? "—" : `${delta > 0 ? "+" : ""}${fmtNum(delta, 3)}`;
+      }
+
+      // 检测是否较上次刷新出现新的 WRITE 回写 -> 触发 SCADA 柔光变位微闪动
+      const prevEpoch = state.prevMonRunEpochs[f.id];
+      const curEpoch = rt.last_epoch_ms || 0;
+      const shouldFlash = Boolean(prevEpoch && curEpoch > prevEpoch && rt.write_back);
+      if (curEpoch) state.prevMonRunEpochs[f.id] = curEpoch;
+      const flashCls = shouldFlash ? "flash-write" : "";
+
+      return `
+        <tr data-mon-fid="${f.id}" class="${sel ? "is-selected" : ""}">
+          <td class="col-st">${statusBadgeHtml(rt.status || "idle")}</td>
+          <td class="col-code mono" title="${escHtml(f.code)}">${escHtml(f.code)}</td>
+          <td class="col-name" title="${escHtml(f.name)}">${escHtml(f.name)}</td>
+          <td class="col-app">${escHtml(f.target_app)}</td>
+          <td class="col-period num">${f.update_type === 1 ? f.update_time : "—"}</td>
+          <td class="col-num num">${fmtNum(rt.prev_output, 3)}</td>
+          <td class="col-num num ${flashCls}"><strong>${fmtNum(rt.output_value, 3)}</strong></td>
+          <td class="col-num num ${deltaCls} ${flashCls}">${deltaTxt}</td>
+          <td class="col-ms num">${rt.duration_ms !== null && rt.duration_ms !== undefined ? fmtNum(rt.duration_ms, 2) : "—"}</td>
+          <td class="col-time num">${fmtTimeShort(rt.last_run_at)}</td>
+          <td class="col-act">
+            <div class="row-inline-actions">
+              <button type="button" class="mini-btn" data-mon-calc="${f.id}">▶</button>
+              <button type="button" class="mini-btn" data-mon-edit="${f.id}">✎</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function populateTrendVarSelect(f) {
+  const sel = $("#trendVarSelect");
+  if (!sel) return;
+  const ops = (f && f.operands) || [];
+  const writable = ops.filter((o) => o.role === "write" || o.role === "readwrite");
+  const allVars = writable.length ? writable : ops;
+  if (!allVars.length) {
+    sel.innerHTML = "";
+    state.trendVar = "";
+    return;
+  }
+  if (!state.trendVar || !allVars.some((o) => o.var_name === state.trendVar)) {
+    state.trendVar = allVars[0].var_name;
+  }
+  sel.innerHTML = allVars
+    .map(
+      (o) =>
+        `<option value="${escHtml(o.var_name)}" ${o.var_name === state.trendVar ? "selected" : ""}>${escHtml(o.var_name)}</option>`
+    )
+    .join("");
+}
+
+async function refreshMonitorDetail() {
+  const f = (state.monitorData.formulas || []).find((item) => item.id === state.monSelectedId);
+  const titleEl = $("#monDetailTitle");
+  const codeEl = $("#monDetailCode");
+  const stEl = $("#monDetailStatus");
+  const exprEl = $("#monDetailExpr");
+  const errEl = $("#monDetailErr");
+
+  if (!f) {
+    titleEl.textContent = "—";
+    codeEl.textContent = "";
+    stEl.classList.add("hidden");
+    exprEl.textContent = "—";
+    errEl.textContent = "";
+    state.monHistory = [];
+    $("#monOperandsBody").innerHTML = `<tr><td colspan="6" class="empty-cell">—</td></tr>`;
+    $("#monLogsBody").innerHTML = `<tr><td colspan="5" class="empty-cell">—</td></tr>`;
+    drawTrendChart();
+    return;
+  }
+
+  const rt = f.runtime || {};
+  titleEl.textContent = f.name;
+  codeEl.textContent = f.code;
+  stEl.className = `badge ${
+    rt.status === "ok"
+      ? "badge-ok"
+      : rt.status === "error"
+      ? "badge-danger"
+      : "badge-muted"
+  }`;
+  stEl.textContent = I18N.t(`status.${rt.status || "idle"}`);
+  exprEl.textContent = f.formula_string;
+  exprEl.title = f.formula_string;
+  errEl.textContent = rt.error_message || "";
+  errEl.title = rt.error_message || "";
+
+  const histRes = await apiFetch(`/api/formulas/${f.id}/history?limit=120`);
+  state.monHistory = histRes.items || [];
+  populateTrendVarSelect(f);
+  renderMonitorOperands(f);
+  renderMonitorLogs();
+  drawTrendChart();
+}
+
+function renderMonitorOperands(f) {
+  const tbody = $("#monOperandsBody");
+  const snaps = (f.runtime && f.runtime.operand_snapshot) || [];
+  const items = snaps.length
+    ? snaps
+    : (f.operands || []).map((op) => ({
+        slot_index: op.slot_index,
+        var_name: op.var_name,
+        role: op.role,
+        db_path: op.db_path,
+        table_name: op.table_name,
+        pk: op.pk,
+        column_name: op.column_name,
+        display_name: op.display_name,
+        value_before: null,
+        value_after: null,
+        ok: true,
+        error: "",
+      }));
+
+  if (!items.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">—</td></tr>`;
+    return;
+  }
+  $("#monSubMeta").textContent =
+    state.monSubtab === "operands"
+      ? `${items.length} vars`
+      : `${state.monHistory.length} runs`;
+
+  tbody.innerHTML = items
+    .map((s) => {
+      const vname = s.var_name || s.placeholder || `#${s.slot_index}`;
+      const role = s.role || "read";
+      const loc = s.db_path
+        ? `${s.db_path} :: ${s.table_name}.${s.column_name} (${formatPkShort(s.pk)})`
+        : "—";
+      const isWritable = role === "write" || role === "readwrite";
+      let badge;
+      if (!s.ok) {
+        badge = `<span class="badge badge-danger" title="${escHtml(s.error)}">ERR</span>`;
+      } else if (s.written) {
+        const tip = `+${s.updated_rows || 0} / =${s.unchanged_rows || 0}`;
+        badge = `<span class="badge badge-ok" title="${escHtml(tip)}">WRITE</span>`;
+      } else if (isWritable && s.changed === false) {
+        badge = `<span class="badge badge-muted">SAME</span>`;
+      } else {
+        badge = `<span class="badge badge-ok">OK</span>`;
+      }
+      const vb = Array.isArray(s.values_before) ? s.values_before : s.value_before;
+      const va = Array.isArray(s.values_after) ? s.values_after : s.value_after;
+      return `
+        <tr>
+          <td class="col-var mono"><strong>${escHtml(vname)}</strong></td>
+          <td class="col-role"><span class="badge ${roleBadgeClass(role)}">${escHtml(roleLabel(role))}</span></td>
+          <td class="mono" title="${escHtml(loc)}">${escHtml(loc)}</td>
+          <td class="col-num num" title="${escHtml(fmtVecFull(vb))}"><span class="vec-trigger" data-inspect-mon-slot="${s.slot_index}">${escHtml(fmtVec(vb, 3))}</span></td>
+          <td class="col-num num" title="${escHtml(fmtVecFull(va))}"><span class="vec-trigger" data-inspect-mon-slot="${s.slot_index}"><strong>${escHtml(fmtVec(va, 3))}</strong></span></td>
+          <td class="col-st">${badge}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderMonitorLogs() {
+  const tbody = $("#monLogsBody");
+  const logs = [...state.monHistory].reverse();
+  if (!logs.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">—</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = logs
+    .map((h) => {
+      const msg = h.error_message || (h.write_back ? "WRITE" : "NOOP");
+      return `
+        <tr>
+          <td class="col-time num">${fmtTimeShort(h.run_at)}</td>
+          <td class="col-st">${statusBadgeHtml(h.status)}</td>
+          <td class="col-num num">${fmtNum(h.output_value, 3)}</td>
+          <td class="col-ms num">${fmtNum(h.duration_ms, 2)}</td>
+          <td class="${h.status === "error" ? "text-danger" : "mono-muted"}" title="${escHtml(msg)}">${escHtml(msg)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+/* ---------------- Canvas 2D 趋势曲线（全量主题变量接入，零白晕描边） ---------------- */
+
+function chartThemePalette() {
+  const cs = getComputedStyle(document.documentElement);
+  const g = (v) => cs.getPropertyValue(v).trim();
+  return {
+    bg: g("--bg-surface"),
+    grid: g("--chart-grid"),
+    axis: g("--chart-axis"),
+    line: g("--chart-line"),
+    fill: g("--chart-fill"),
+    ok: g("--ok"),
+    danger: g("--danger"),
+    pillBg: g("--chart-pill-bg"),
+    pillBorder: g("--chart-pill-border"),
+    pillText: g("--chart-pill-text"),
+  };
+}
+
+function extractTrendSeries() {
+  const vname = state.trendVar;
+  const agg = state.trendAgg || "first";
+  const points = [];
+  for (const h of state.monHistory) {
+    if (h.status !== "ok") {
+      points.push({
+        run_at: h.run_at,
+        val: null,
+        write_back: false,
+        isErr: true,
+        error: h.error_message || "ERR",
+      });
+      continue;
+    }
+    let val = null;
+    const snaps = h.operand_snapshot || [];
+    const matched = vname ? snaps.find((s) => s.var_name === vname) : null;
+    if (matched) {
+      const vec = (Array.isArray(matched.values_after) && matched.values_after.length
+        ? matched.values_after
+        : Array.isArray(matched.values_before)
+        ? matched.values_before
+        : []
+      ).filter((x) => typeof x === "number" && Number.isFinite(x));
+      if (vec.length) {
+        if (agg === "avg") val = vec.reduce((a, b) => a + b, 0) / vec.length;
+        else if (agg === "max") val = Math.max(...vec);
+        else if (agg === "min") val = Math.min(...vec);
+        else if (agg === "sum") val = vec.reduce((a, b) => a + b, 0);
+        else val = vec[0];
+      } else if (matched.value_after !== null && matched.value_after !== undefined) {
+        val = Number(matched.value_after);
+      }
+    }
+    if (val === null && h.output_value !== null && h.output_value !== undefined) {
+      val = Number(h.output_value);
+    }
+    points.push({
+      run_at: h.run_at,
+      val,
+      write_back: Boolean(h.write_back),
+      isErr: false,
+      error: "",
+    });
+  }
+  return points;
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawTrendChart() {
+  const canvas = $("#trendCanvas");
+  if (!canvas) return;
+  const wrap = canvas.parentElement;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 20 || rect.height < 20) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+
+  const W = rect.width;
+  const H = rect.height;
+  const pal = chartThemePalette();
+
+  ctx.fillStyle = pal.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const allPts = extractTrendSeries();
+  const validPoints = allPts.filter((p) => !p.isErr && p.val !== null);
+  const writeCount = validPoints.filter((p) => p.write_back).length;
+  $("#chartMeta").textContent = validPoints.length
+    ? `${I18N.t("chart.points", { n: validPoints.length })} · W:${writeCount} · ${fmtNum(validPoints[validPoints.length - 1].val, 3)}`
+    : "—";
+
+  if (!validPoints.length) {
+    ctx.fillStyle = pal.axis;
+    ctx.font = '12px "Inter", "Segoe UI", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(I18N.t("chart.noData"), W / 2, H / 2);
+    return;
+  }
+
+  const pad = { top: 14, right: 16, bottom: 24, left: 56 };
+  const plotW = Math.max(20, W - pad.left - pad.right);
+  const plotH = Math.max(20, H - pad.top - pad.bottom);
+
+  const ys = validPoints.map((p) => Number(p.val));
+  let yMin = Math.min(...ys);
+  let yMax = Math.max(...ys);
+  if (yMin === yMax) {
+    const delta = Math.abs(yMin) * 0.1 || 1;
+    yMin -= delta;
+    yMax += delta;
+  } else {
+    const span = yMax - yMin;
+    yMin -= span * 0.08;
+    yMax += span * 0.08;
+  }
+
+  const xOf = (i) =>
+    allPts.length === 1
+      ? pad.left + plotW / 2
+      : pad.left + (i / (allPts.length - 1)) * plotW;
+  const yOf = (val) => pad.top + ((yMax - val) / (yMax - yMin)) * plotH;
+
+  // 水平虚线网格 + Y 轴等宽刻度
+  ctx.strokeStyle = pal.grid;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.fillStyle = pal.axis;
+  ctx.font = '11px "JetBrains Mono", Consolas, monospace';
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+
+  const yTicks = 4;
+  for (let t = 0; t <= yTicks; t++) {
+    const frac = t / yTicks;
+    const val = yMax - frac * (yMax - yMin);
+    const py = Math.round(pad.top + frac * plotH) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, py);
+    ctx.lineTo(W - pad.right, py);
+    ctx.stroke();
+    ctx.fillText(fmtNum(val, 2), pad.left - 6, py);
+  }
+  ctx.setLineDash([]);
+
+  // X 轴时间刻度（首/中/末）
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  const xTickIdxs =
+    allPts.length === 1
+      ? [0]
+      : allPts.length === 2
+      ? [0, 1]
+      : [0, Math.floor((allPts.length - 1) / 2), allPts.length - 1];
+  for (const idx of xTickIdxs) {
+    const px = xOf(idx);
+    ctx.fillText(fmtTimeShort(allPts[idx].run_at), px, H - pad.bottom + 6);
+  }
+
+  // 标出 ERR 异常时刻绯红细竖线
+  ctx.strokeStyle = pal.danger;
+  ctx.lineWidth = 1.2;
+  allPts.forEach((p, i) => {
+    if (!p.isErr) return;
+    const px = xOf(i);
+    ctx.beginPath();
+    ctx.moveTo(px, pad.top);
+    ctx.lineTo(px, pad.top + plotH);
+    ctx.stroke();
+  });
+
+  // 克制面积填充 (0% -> 12%) + 主折线（遇异常自动断开）
+  const indexedValid = allPts
+    .map((p, i) => ({ ...p, idx: i }))
+    .filter((p) => !p.isErr && p.val !== null);
+
+  if (indexedValid.length > 1) {
+    const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+    grad.addColorStop(0, pal.fill);
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.beginPath();
+    indexedValid.forEach((p, k) => {
+      const px = xOf(p.idx);
+      const py = yOf(Number(p.val));
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.lineTo(xOf(indexedValid[indexedValid.length - 1].idx), pad.top + plotH);
+    ctx.lineTo(xOf(indexedValid[0].idx), pad.top + plotH);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = pal.line;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  let penDown = false;
+  allPts.forEach((p, i) => {
+    if (p.isErr || p.val === null) {
+      penDown = false;
+      return;
+    }
+    const px = xOf(i);
+    const py = yOf(Number(p.val));
+    if (!penDown) {
+      ctx.moveTo(px, py);
+      penDown = true;
+    } else {
+      ctx.lineTo(px, py);
+    }
+  });
+  ctx.stroke();
+
+  // 数据点：触发 WRITE 回写的点以翠绿实心圆强调，其余点数少时显示小点
+  indexedValid.forEach((p) => {
+    if (p.write_back) {
+      ctx.fillStyle = pal.ok;
+      ctx.beginPath();
+      ctx.arc(xOf(p.idx), yOf(Number(p.val)), 3.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (indexedValid.length <= 45) {
+      ctx.fillStyle = pal.line;
+      ctx.beginPath();
+      ctx.arc(xOf(p.idx), yOf(Number(p.val)), 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // 十字准星与主题半透明圆角胶囊浮标
+  if (state.chartHoverIdx >= 0 && state.chartHoverIdx < allPts.length) {
+    const p = allPts[state.chartHoverIdx];
+    const px = xOf(state.chartHoverIdx);
+    const py = p.isErr || p.val === null ? pad.top + plotH / 2 : yOf(Number(p.val));
+
+    ctx.strokeStyle = pal.axis;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(px, pad.top);
+    ctx.lineTo(px, pad.top + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = p.isErr ? pal.danger : p.write_back ? pal.ok : pal.line;
+    ctx.beginPath();
+    ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    const tag = p.isErr ? "ERR" : p.write_back ? "WRITE" : "NOOP";
+    const valTxt = p.isErr ? p.error.slice(0, 20) : fmtNum(p.val, 4);
+    const label = `${fmtTimeShort(p.run_at)}  ${valTxt} [${tag}]`;
+    ctx.font = '11.5px "JetBrains Mono", Consolas, monospace';
+    const tw = ctx.measureText(label).width + 14;
+    const th = 22;
+    let bx = px + 8;
+    if (bx + tw > W - pad.right) bx = px - tw - 8;
+    let by = py - th - 6;
+    if (by < pad.top) by = py + 8;
+
+    drawRoundedRect(ctx, bx, by, tw, th, 4);
+    ctx.fillStyle = pal.pillBg;
+    ctx.fill();
+    ctx.strokeStyle = pal.pillBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = pal.pillText;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx + 7, by + th / 2);
+  }
+}
+
+/* ---------------- 轮询与 SSE 实时增量推送控制 ---------------- */
+
+function startMonitorPolling() {
+  stopMonitorPolling();
+  const mode = state.pollMode || "sse";
+  if (mode === "0") return;
+
+  if (mode === "sse" && typeof EventSource !== "undefined") {
+    const es = new EventSource("/api/monitor/stream");
+    es.addEventListener("update", (ev) => {
+      if (document.hidden || state.view !== "monitor") return;
+      try {
+        const msg = JSON.parse(ev.data || "{}");
+        if (msg.scheduler) {
+          state.monitorData.scheduler = msg.scheduler;
+          updateKpiStrip(state.monitorData.summary || {}, msg.scheduler);
+        }
+        if (msg.revision !== undefined && msg.revision !== state.lastMonRevision) {
+          state.lastMonRevision = msg.revision;
+          refreshMonitor().catch(() => {});
+        }
+      } catch {
+        refreshMonitor().catch(() => {});
+      }
+    });
+    es.onerror = () => {
+      // 网络波动自动保持浏览器内置重连，不刷屏报错
+    };
+    state.sseSource = es;
+    return;
+  }
+
+  const ms = Number(mode);
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  state.pollMs = ms;
+  state.pollTimer = setInterval(() => {
+    if (!document.hidden && state.view === "monitor") {
+      refreshMonitor().catch(() => {});
+    }
+  }, ms);
+}
+
+function stopMonitorPolling() {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+  if (state.sseSource) {
+    state.sseSource.close();
+    state.sseSource = null;
+  }
+}
+
+/* ---------------- 高效变量工具：提取变量 / 复用行 / 同步改名 ---------------- */
+
+async function extractVarsFromCode() {
+  if (!state.draft) return;
+  try {
+    const bound = (state.draft.operands || []).map((o) => (o.var_name || "").trim()).filter(Boolean);
+    const res = await apiFetch("/api/code/extract-vars", {
+      method: "POST",
+      body: JSON.stringify({ source: state.draft.formula_string || "", bound_vars: bound }),
+    });
+    const items = res.items || [];
+    if (!items.length) {
+      toast(I18N.t("toast.noUnboundVars"), "info");
+      return;
+    }
+    for (const it of items) {
+      const nextSlot = (state.draft.operands || []).length + 1;
+      state.draft.operands.push({
+        slot_index: nextSlot,
+        var_name: it.var_name,
+        role: it.role || "read",
+        db_path: "",
+        table_name: "",
+        pk: {},
+        column_name: "",
+        display_name: "",
+        default_value: null,
+      });
+      state.varRenameOrigin[nextSlot] = it.var_name;
+    }
+    state.draft.val_num = state.draft.operands.length;
+    markDirty(true);
+    renderEditor();
+    toast(I18N.t("toast.extractedVars", { n: items.length }), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function clonePreviousOperandRow() {
+  if (!state.draft) return;
+  const ops = state.draft.operands || [];
+  const src = [...ops].reverse().find((o) => o.db_path || o.table_name) || ops[ops.length - 1];
+  const existing = new Set(ops.map((o) => (o.var_name || "").trim()));
+  let idx = ops.length;
+  let candidate = `x${idx}`;
+  while (existing.has(candidate)) {
+    idx += 1;
+    candidate = `x${idx}`;
+  }
+  const nextSlot = ops.length + 1;
+  ops.push({
+    slot_index: nextSlot,
+    var_name: candidate,
+    role: "read",
+    db_path: src ? src.db_path || "" : "",
+    table_name: src ? src.table_name || "" : "",
+    pk: src ? JSON.parse(JSON.stringify(src.pk || {})) : {},
+    column_name: "",
+    display_name: "",
+    default_value: null,
+  });
+  state.varRenameOrigin[nextSlot] = candidate;
+  state.draft.val_num = ops.length;
+  markDirty(true);
+  renderEditor();
+  toast(I18N.t("toast.clonedRow", { name: candidate }), "ok");
+}
+
+async function syncRenameVarInCode(slot) {
+  if (!state.draft) return;
+  const op = (state.draft.operands || []).find((o) => o.slot_index === slot);
+  const oldName = state.varRenameOrigin[slot] || "";
+  const newName = op ? (op.var_name || "").trim() : "";
+  if (!oldName || !newName || oldName === newName) return;
+  try {
+    const res = await apiFetch("/api/code/rename-var", {
+      method: "POST",
+      body: JSON.stringify({
+        source: state.draft.formula_string || "",
+        old_name: oldName,
+        new_name: newName,
+      }),
+    });
+    state.draft.formula_string = res.source;
+    $("#formulaExprInput").value = res.source;
+    state.varRenameOrigin[slot] = newName;
+    markDirty(true);
+    renderEditor();
+    toast(
+      I18N.t("toast.renamedInCode", { n: res.replaced, old: oldName, new: newName }),
+      "ok"
+    );
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+/* ---------------- 向量逐行对照弹窗 ---------------- */
+
+function openVectorModal(snap) {
+  if (!snap) return;
+  state.vectorModalSnap = snap;
+  $("#vectorModalTitle").textContent = `${I18N.t("vector.title")} · ${snap.var_name || ""}`;
+  $("#vectorModalMeta").textContent = `${roleLabel(snap.role)} · ${snap.table_name ? `${snap.table_name}.${snap.column_name}` : ""}`;
+  $("#vectorSearchInput").value = "";
+  $("#chkVectorOnlyChanged").checked = false;
+  $("#vectorModal").classList.remove("hidden");
+  renderVectorModalRows();
+}
+
+function renderVectorModalRows() {
+  const s = state.vectorModalSnap;
+  const tbody = $("#vectorModalBody");
+  if (!s) return;
+  const vb = Array.isArray(s.values_before) ? s.values_before : s.value_before != null ? [s.value_before] : [];
+  const va = Array.isArray(s.values_after) ? s.values_after : s.value_after != null ? [s.value_after] : [];
+  const labels = Array.isArray(s.row_labels) ? s.row_labels : [];
+  const len = Math.max(vb.length, va.length);
+  const kw = ($("#vectorSearchInput").value || "").trim().toLowerCase();
+  const onlyChanged = $("#chkVectorOnlyChanged").checked;
+
+  let changedCnt = 0;
+  const rows = [];
+  for (let i = 0; i < len; i++) {
+    const b = i < vb.length ? vb[i] : null;
+    const a = i < va.length ? va[i] : null;
+    const lbl = labels[i] || `#${i + 1}`;
+    const hasDiff =
+      b === null || b === undefined
+        ? a !== null && a !== undefined
+        : a !== null && a !== undefined && Math.abs(Number(a) - Number(b)) > 1e-12;
+    if (hasDiff) changedCnt += 1;
+    if (onlyChanged && !hasDiff) continue;
+    if (kw && !lbl.toLowerCase().includes(kw) && !String(i + 1).includes(kw)) continue;
+    const delta =
+      b !== null && b !== undefined && a !== null && a !== undefined
+        ? Number(a) - Number(b)
+        : null;
+    rows.push({ idx: i + 1, lbl, b, a, delta, hasDiff });
+  }
+
+  $("#vectorStatsText").textContent = `${rows.length} / ${len} (Δ ${changedCnt})`;
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">—</td></tr>`;
+    return;
+  }
+  const isWritable = s.role === "write" || s.role === "readwrite";
+  tbody.innerHTML = rows
+    .map((r) => {
+      const dCls = r.delta === null ? "" : r.delta > 0 ? "text-ok" : r.delta < 0 ? "text-warn" : "";
+      const dTxt = r.delta === null ? "—" : `${r.delta > 0 ? "+" : ""}${fmtNum(r.delta, 4)}`;
+      const badge = r.hasDiff
+        ? `<span class="badge ${isWritable ? "badge-ok" : "badge-muted"}">${isWritable ? "WRITE" : "DIFF"}</span>`
+        : `<span class="badge badge-muted">SAME</span>`;
+      return `
+        <tr>
+          <td class="col-id mono">${r.idx}</td>
+          <td class="mono" title="${escHtml(r.lbl)}">${escHtml(r.lbl)}</td>
+          <td class="col-num num">${r.b === null || r.b === undefined ? "NULL" : fmtNum(r.b, 4)}</td>
+          <td class="col-num num"><strong>${r.a === null || r.a === undefined ? "NULL" : fmtNum(r.a, 4)}</strong></td>
+          <td class="col-num num ${dCls}">${dTxt}</td>
+          <td class="col-st">${badge}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+/* ---------------- What-If 模拟试算弹窗 ---------------- */
+
+function openWhatIfModal() {
+  if (!state.draft) return;
+  $("#whatIfFormulaCode").textContent = `${state.draft.name} (${state.draft.code})`;
+  const ops = state.draft.operands || [];
+  const rtSnaps = Object.fromEntries(
+    ((state.draft.runtime && state.draft.runtime.operand_snapshot) || []).map((s) => [s.slot_index, s])
+  );
+  $("#whatIfBody").innerHTML = ops
+    .map((op) => {
+      const pv = state.previewMap[op.slot_index] || rtSnaps[op.slot_index];
+      const curVec = pv && Array.isArray(pv.values_before) ? pv.values_before : [];
+      const placeholder = curVec.length ? curVec.slice(0, 6).join(", ") : "e.g. 10, 20";
+      const isRead = op.role === "read" || op.role === "readwrite";
+      return `
+        <tr data-wi-var="${escHtml(op.var_name)}">
+          <td class="col-var mono"><strong>${escHtml(op.var_name)}</strong></td>
+          <td class="col-role"><span class="badge ${roleBadgeClass(op.role)}">${escHtml(roleLabel(op.role))}</span></td>
+          <td class="cell-edit">
+            ${
+              isRead
+                ? `<input type="text" class="mono" data-wi-input="${escHtml(op.var_name)}" placeholder="${escHtml(placeholder)}" />`
+                : `<span class="mono-muted" style="padding:0 6px">—</span>`
+            }
+          </td>
+          <td class="col-num num mono" data-wi-out="${escHtml(op.var_name)}">—</td>
+        </tr>
+      `;
+    })
+    .join("");
+  $("#whatIfOutput").className = "check-output";
+  $("#whatIfOutput").textContent = "—";
+  $("#whatIfModal").classList.remove("hidden");
+}
+
+function parseOverrideVector(raw) {
+  const txt = String(raw || "").trim();
+  if (!txt) return null;
+  if (txt.startsWith("[")) {
+    const arr = JSON.parse(txt);
+    if (!Array.isArray(arr)) throw new Error(`无效数组: ${txt}`);
+    return arr.map((v) => Number(v));
+  }
+  const parts = txt.split(/[,，\s]+/).filter(Boolean);
+  const nums = parts.map((p) => {
+    const n = Number(p);
+    if (!Number.isFinite(n)) throw new Error(`非数值输入: ${p}`);
+    return n;
+  });
+  return nums;
+}
+
+async function runWhatIfPreview() {
+  if (!state.draft) return;
+  const outBox = $("#whatIfOutput");
+  try {
+    const overrides = {};
+    $$("#whatIfBody input[data-wi-input]").forEach((inp) => {
+      const vec = parseOverrideVector(inp.value);
+      if (vec !== null) overrides[inp.dataset.wiInput] = vec;
+    });
+    const res = await apiFetch("/api/formulas/preview", {
+      method: "POST",
+      body: JSON.stringify({ formula: state.draft, overrides }),
+    });
+    for (const s of res.operands || []) {
+      const cell = $(`#whatIfBody [data-wi-out="${CSS.escape(s.var_name)}"]`);
+      if (cell) {
+        const va = Array.isArray(s.values_after) ? s.values_after : s.value_after;
+        cell.textContent = fmtVec(va, 4);
+      }
+    }
+    if (res.ok) {
+      outBox.className = "check-output is-ok";
+      const summary = Object.entries(res.outputs || {})
+        .map(([k, v]) => `${k} = ${fmtVec(v, 4)}`)
+        .join(", ");
+      outBox.textContent = `${summary || fmtNum(res.output_value, 4)} (${res.duration_ms} ms)`;
+    } else {
+      outBox.className = "check-output is-err";
+      outBox.textContent = res.error;
+    }
+  } catch (err) {
+    outBox.className = "check-output is-err";
+    outBox.textContent = err.message;
+  }
+}
+
+/* ---------------- 公式读写依赖拓扑与冲突诊断弹窗 ---------------- */
+
+async function refreshDepsBadge() {
+  try {
+    const data = await apiFetch("/api/dependencies?only_enabled=true");
+    state.depsData = data;
+    const badge = $("#depsAlertBadge");
+    if (badge) {
+      const n = Number(data.alert_count || 0);
+      badge.textContent = String(n);
+      badge.classList.toggle("hidden", n <= 0);
+    }
+  } catch {
+    // 静默忽略
+  }
+}
+
+async function openDepsModal() {
+  $("#depsModal").classList.remove("hidden");
+  await loadAndRenderDeps();
+}
+
+async function loadAndRenderDeps() {
+  const onlyEnabled = $("#chkDepsEnabledOnly").checked;
+  try {
+    const data = await apiFetch(`/api/dependencies?only_enabled=${onlyEnabled}`);
+    state.depsData = data;
+    $("#depsSummaryTag").textContent = `${data.nodes.length} nodes · ${data.edges.length} edges`;
+    $("#depsAlertCount").textContent = String(data.alert_count || 0);
+    renderDepsDiagnostics(data);
+    renderDepsSvg(data);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderDepsDiagnostics(data) {
+  const box = $("#depsDiagList");
+  const items = [];
+  for (const c of data.write_conflicts || []) {
+    items.push(`
+      <div class="diag-item is-danger" data-jump-fid="${c.formula_a_id}">
+        <div class="diag-item-title">
+          <span>${escHtml(I18N.t("deps.writeConflict"))}</span>
+          <span class="badge badge-danger">${escHtml(c.target)}</span>
+        </div>
+        <div class="diag-item-sub">${escHtml(c.formula_a)} ⚔ ${escHtml(c.formula_b)} (${escHtml(c.db_path)})</div>
+      </div>
+    `);
+  }
+  for (const e of data.order_inverted || []) {
+    items.push(`
+      <div class="diag-item" data-jump-fid="${e.from_id}">
+        <div class="diag-item-title">
+          <span>${escHtml(I18N.t("deps.orderInverted"))}</span>
+          <span class="badge badge-warn">${e.from_order} > ${e.to_order}</span>
+        </div>
+        <div class="diag-item-sub">${escHtml(e.from_code)} → ${escHtml(e.to_code)} [${escHtml(e.target)}]</div>
+      </div>
+    `);
+  }
+  for (const cyc of data.cycles || []) {
+    items.push(`
+      <div class="diag-item is-danger">
+        <div class="diag-item-title">
+          <span>${escHtml(I18N.t("deps.cycle"))}</span>
+          <span class="badge badge-danger">LOOP</span>
+        </div>
+        <div class="diag-item-sub">${escHtml(cyc.join(" → "))} → ${escHtml(cyc[0])}</div>
+      </div>
+    `);
+  }
+  if (!items.length) {
+    box.innerHTML = `<div class="empty-cell">${escHtml(I18N.t("deps.noAlerts"))}</div>`;
+    return;
+  }
+  box.innerHTML = items.join("");
+}
+
+function renderDepsSvg(data) {
+  const wrap = $("#depsGraphWrap");
+  const nodes = data.nodes || [];
+  const edges = data.edges || [];
+  if (!nodes.length) {
+    wrap.innerHTML = `<div class="empty-cell">${escHtml(I18N.t("deps.empty"))}</div>`;
+    return;
+  }
+
+  // 计算拓扑层级（最长前驱路径，遇环路保护）
+  const inDeg = new Map(nodes.map((n) => [n.id, 0]));
+  const adj = new Map(nodes.map((n) => [n.id, []]));
+  for (const e of edges) {
+    if (adj.has(e.from_id) && inDeg.has(e.to_id)) {
+      adj.get(e.from_id).push(e.to_id);
+      inDeg.set(e.to_id, inDeg.get(e.to_id) + 1);
+    }
+  }
+  const layer = new Map(nodes.map((n) => [n.id, 0]));
+  const q = nodes.filter((n) => inDeg.get(n.id) === 0).map((n) => n.id);
+  const visited = new Set();
+  while (q.length) {
+    const u = q.shift();
+    if (visited.has(u)) continue;
+    visited.add(u);
+    const lu = layer.get(u) || 0;
+    for (const v of adj.get(u) || []) {
+      layer.set(v, Math.max(layer.get(v) || 0, lu + 1));
+      inDeg.set(v, inDeg.get(v) - 1);
+      if (inDeg.get(v) <= 0) q.push(v);
+    }
+  }
+
+  const cols = new Map();
+  for (const n of nodes) {
+    const l = layer.get(n.id) || 0;
+    if (!cols.has(l)) cols.set(l, []);
+    cols.get(l).push(n);
+  }
+
+  const nodeW = 168;
+  const nodeH = 48;
+  const gapX = 88;
+  const gapY = 24;
+  const pad = 24;
+  const pos = new Map();
+  let maxX = 480;
+  let maxY = 260;
+
+  const sortedLayers = [...cols.keys()].sort((a, b) => a - b);
+  sortedLayers.forEach((l, cIdx) => {
+    const colNodes = cols.get(l).sort((a, b) => a.compute_order - b.compute_order);
+    colNodes.forEach((n, rIdx) => {
+      const x = pad + cIdx * (nodeW + gapX);
+      const y = pad + rIdx * (nodeH + gapY);
+      pos.set(n.id, { x, y });
+      maxX = Math.max(maxX, x + nodeW + pad);
+      maxY = Math.max(maxY, y + nodeH + pad);
+    });
+  });
+
+  const cs = getComputedStyle(document.documentElement);
+  const accent = cs.getPropertyValue("--accent").trim() || "#1D4ED8";
+  const danger = cs.getPropertyValue("--danger").trim() || "#DC2626";
+  const ok = cs.getPropertyValue("--ok").trim() || "#047857";
+  const border = cs.getPropertyValue("--border-color").trim() || "#CBD5E1";
+  const surface = cs.getPropertyValue("--bg-surface").trim() || "#FAFBFD";
+  const textP = cs.getPropertyValue("--text-primary").trim() || "#111827";
+  const textS = cs.getPropertyValue("--text-secondary").trim() || "#475569";
+
+  const edgeSvg = edges
+    .map((e) => {
+      const a = pos.get(e.from_id);
+      const b = pos.get(e.to_id);
+      if (!a || !b) return "";
+      const x1 = a.x + nodeW;
+      const y1 = a.y + nodeH / 2;
+      const x2 = b.x;
+      const y2 = b.y + nodeH / 2;
+      const dx = Math.max(36, Math.abs(x2 - x1) * 0.45);
+      const stroke = e.order_inverted ? danger : accent;
+      const dash = e.order_inverted ? 'stroke-dasharray="5 3"' : "";
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2 - 5;
+      return `
+        <path d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"
+              fill="none" stroke="${stroke}" stroke-width="1.6" ${dash} marker-end="url(#depArrow)" />
+        <text x="${mx}" y="${my}" text-anchor="middle" font-size="10" fill="${textS}" font-family="JetBrains Mono, Consolas, monospace">${escHtml(e.target)}</text>
+      `;
+    })
+    .join("");
+
+  const nodeSvg = nodes
+    .map((n) => {
+      const p = pos.get(n.id);
+      const stColor = n.status === "error" ? danger : n.status === "ok" ? ok : border;
+      return `
+        <g class="deps-node" data-jump-fid="${n.id}" transform="translate(${p.x},${p.y})">
+          <rect width="${nodeW}" height="${nodeH}" rx="6" fill="${surface}" stroke="${stColor}" stroke-width="1.5" />
+          <text x="10" y="19" font-size="11.5" font-weight="600" fill="${textP}" font-family="JetBrains Mono, Consolas, monospace">${escHtml(n.code.slice(0, 18))}</text>
+          <text x="10" y="36" font-size="10.5" fill="${textS}">${escHtml(n.name.slice(0, 14))} · #${n.compute_order}</text>
+        </g>
+      `;
+    })
+    .join("");
+
+  wrap.innerHTML = `
+    <svg width="${maxX}" height="${maxY}" viewBox="0 0 ${maxX} ${maxY}">
+      <defs>
+        <marker id="depArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="${accent}" />
+        </marker>
+      </defs>
+      ${edgeSvg}
+      ${nodeSvg}
+    </svg>
+  `;
+}
+
+/* ---------------- 事件绑定 ---------------- */
+
+function bindEvents() {
+  // 顶栏视图切换、主题与语言
+  $$(".mode-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+  window.addEventListener("popstate", () => {
+    switchView(window.location.pathname === "/monitor" ? "monitor" : "definitions", false);
+  });
+
+  $("#themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
+  $("#langSelect").addEventListener("change", (e) => {
+    I18N.setLang(e.target.value);
+    renderAppFilters();
+    renderTypeFilters();
+    renderTypeTree();
+    renderFormulaList();
+    renderEditor();
+    renderMonitorTable();
+    updateSchedulerUi(state.monitorData.scheduler || state.meta.scheduler);
+    drawTrendChart();
+  });
+
+  // 顶栏调度启停 & 全量计算
+  $("#btnToggleSchedTop").addEventListener("click", async () => {
+    const running = Boolean((state.monitorData.scheduler || state.meta.scheduler || {}).running);
+    try {
+      const st = await apiFetch(running ? "/api/scheduler/stop" : "/api/scheduler/start", {
+        method: "POST",
+      });
+      state.meta.scheduler = st;
+      state.monitorData.scheduler = st;
+      updateSchedulerUi(st);
+      toast(I18N.t(st.running ? "toast.schedStarted" : "toast.schedStopped"), "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("#btnOpenDeps").addEventListener("click", () => openDepsModal());
+
+  $("#btnCalcAllTop").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/calc/all", {
+        method: "POST",
+        body: JSON.stringify({ only_enabled: true, write_back: true }),
+      });
+      toast(
+        I18N.t("toast.calcAllDone", {
+          ok: res.succeeded,
+          err: res.failed,
+          ms: res.duration_ms,
+        }),
+        res.failed > 0 ? "warn" : "ok"
+      );
+      if (state.view === "monitor") await refreshMonitor();
+      else await refreshDefinitionsData(true);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // 左侧树交互
+  $("#treeSearchInput").addEventListener("input", () => renderTypeTree());
+  $("#btnRefreshAll").addEventListener("click", () => refreshDefinitionsData(true));
+  $("#btnNewType").addEventListener("click", () => {
+    state.typeModal = { mode: "create", typeId: null };
+    $("#typeModalTitle").textContent = I18N.t("tree.newType");
+    $("#typeNameInput").value = "";
+    $("#typeOrderInput").value = String((state.types.length + 1) * 10);
+    $("#typeRemarkInput").value = "";
+    $("#typeModal").classList.remove("hidden");
+    $("#typeNameInput").focus();
+  });
+
+  $("#typeTreeContainer").addEventListener("click", (e) => {
+    const editBtn = e.target.closest("[data-edit-type]");
+    if (editBtn) {
+      e.stopPropagation();
+      const tid = Number(editBtn.dataset.editType);
+      const t = state.types.find((x) => x.type_id === tid);
+      if (!t) return;
+      state.typeModal = { mode: "edit", typeId: tid };
+      $("#typeModalTitle").textContent = I18N.t("tree.editType");
+      $("#typeNameInput").value = t.name;
+      $("#typeOrderInput").value = String(t.sort_order);
+      $("#typeRemarkInput").value = t.remark || "";
+      $("#typeModal").classList.remove("hidden");
+      $("#typeNameInput").focus();
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-type]");
+    if (delBtn) {
+      e.stopPropagation();
+      const tid = Number(delBtn.dataset.delType);
+      const t = state.types.find((x) => x.type_id === tid);
+      openConfirm(I18N.t("confirm.deleteType", { name: t ? t.name : tid }), async () => {
+        try {
+          await apiFetch(`/api/types/${tid}`, { method: "DELETE" });
+          if (state.selectedTypeId === tid) state.selectedTypeId = null;
+          toast(I18N.t("toast.deleted"), "ok");
+          await refreshDefinitionsData(true);
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      return;
+    }
+    const clearBtn = e.target.closest("[data-clear-type]");
+    if (clearBtn) {
+      e.stopPropagation();
+      const tid = Number(clearBtn.dataset.clearType);
+      const t = state.types.find((x) => x.type_id === tid);
+      openConfirm(I18N.t("confirm.clearType", { name: t ? t.name : tid }), async () => {
+        try {
+          await apiFetch(`/api/types/${tid}/clear`, { method: "POST" });
+          toast(I18N.t("toast.deleted"), "ok");
+          await refreshDefinitionsData(false);
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      return;
+    }
+    const toggleBtn = e.target.closest("[data-toggle-type]");
+    if (toggleBtn) {
+      e.stopPropagation();
+      const tid = Number(toggleBtn.dataset.toggleType);
+      if (state.expandedTypes.has(tid)) state.expandedTypes.delete(tid);
+      else state.expandedTypes.add(tid);
+      renderTypeTree();
+      return;
+    }
+    const childEl = e.target.closest("[data-tree-fid]");
+    if (childEl) {
+      selectFormula(Number(childEl.dataset.treeFid), true);
+      return;
+    }
+    const allEl = e.target.closest("[data-type-all]");
+    if (allEl) {
+      state.selectedTypeId = null;
+      renderTypeTree();
+      renderFormulaList();
+      return;
+    }
+    const typeEl = e.target.closest("[data-type-id]");
+    if (typeEl) {
+      const tid = Number(typeEl.dataset.typeId);
+      state.selectedTypeId = tid;
+      state.expandedTypes.add(tid);
+      renderTypeTree();
+      renderFormulaList();
+    }
+  });
+
+  // 分类弹窗
+  const closeTypeModal = () => $("#typeModal").classList.add("hidden");
+  $("#btnCloseTypeModal").addEventListener("click", closeTypeModal);
+  $("#btnCancelTypeModal").addEventListener("click", closeTypeModal);
+  $("#btnSaveTypeModal").addEventListener("click", async () => {
+    const payload = {
+      name: $("#typeNameInput").value.trim(),
+      sort_order: Number($("#typeOrderInput").value || 10),
+      remark: $("#typeRemarkInput").value.trim(),
+    };
+    try {
+      if (state.typeModal.mode === "create") {
+        await apiFetch("/api/types", { method: "POST", body: JSON.stringify(payload) });
+      } else {
+        await apiFetch(`/api/types/${state.typeModal.typeId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+      }
+      closeTypeModal();
+      await refreshDefinitionsData(true);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // 公式定义表格筛选与工具栏
+  $("#defAppFilter").addEventListener("change", () => renderFormulaList());
+  $("#defEnableFilter").addEventListener("change", () => renderFormulaList());
+  $("#defSearchInput").addEventListener("input", () => renderFormulaList());
+  $("#btnAddFormula").addEventListener("click", () => createNewFormula());
+
+  $("#btnCopyFormula").addEventListener("click", async () => {
+    if (!state.selectedFormulaId) return toast(I18N.t("toast.noSelection"), "warn");
+    try {
+      const copied = await apiFetch(`/api/formulas/${state.selectedFormulaId}/copy`, {
+        method: "POST",
+      });
+      toast(I18N.t("toast.copied", { code: copied.code }), "ok");
+      await refreshDefinitionsData(false);
+      selectFormula(copied.id, true);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  const doBatchEnable = async (enabled) => {
+    const ids = [...state.checkedFormulaIds];
+    if (!ids.length && state.selectedFormulaId) ids.push(state.selectedFormulaId);
+    if (!ids.length) return toast(I18N.t("toast.noSelection"), "warn");
+    try {
+      await apiFetch("/api/formulas/batch-enable", {
+        method: "POST",
+        body: JSON.stringify({ ids, enabled }),
+      });
+      await refreshDefinitionsData(true);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+  $("#btnBatchEnable").addEventListener("click", () => doBatchEnable(true));
+  $("#btnBatchDisable").addEventListener("click", () => doBatchEnable(false));
+
+  $("#btnDeleteFormula").addEventListener("click", () => {
+    const ids = [...state.checkedFormulaIds];
+    if (!ids.length && state.selectedFormulaId) ids.push(state.selectedFormulaId);
+    if (!ids.length) return toast(I18N.t("toast.noSelection"), "warn");
+    const msg =
+      ids.length === 1
+        ? I18N.t("confirm.deleteFormula", {
+            name: (state.formulas.find((f) => f.id === ids[0]) || {}).name || `#${ids[0]}`,
+          })
+        : I18N.t("confirm.deleteFormulas", { n: ids.length });
+    openConfirm(msg, async () => {
+      try {
+        for (const id of ids) {
+          await apiFetch(`/api/formulas/${id}`, { method: "DELETE" });
+          state.checkedFormulaIds.delete(id);
+        }
+        toast(I18N.t("toast.deleted"), "ok");
+        await refreshDefinitionsData(false);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+
+  // 导出与导入
+  $("#btnExportJson").addEventListener("click", async () => {
+    try {
+      const bundle = await apiFetch("/api/export");
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `formula_export_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("#btnImportJson").addEventListener("click", () => $("#importFileInput").click());
+  $("#importFileInput").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const bundle = JSON.parse(await file.text());
+      const res = await apiFetch("/api/import", {
+        method: "POST",
+        body: JSON.stringify({ bundle, overwrite: false }),
+      });
+      toast(I18N.t("toast.imported", res), "ok");
+      await refreshDefinitionsData(true);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // 主表行选中、多选框及单元格无缝内嵌编辑
+  $("#chkSelectAllDef").addEventListener("change", (e) => {
+    const visible = getFilteredDefinitions();
+    if (e.target.checked) visible.forEach((f) => state.checkedFormulaIds.add(f.id));
+    else state.checkedFormulaIds.clear();
+    renderFormulaList();
+  });
+
+  $("#formulaListBody").addEventListener("click", (e) => {
+    const chk = e.target.closest("[data-chk-fid]");
+    if (chk) {
+      const fid = Number(chk.dataset.chkFid);
+      if (chk.checked) state.checkedFormulaIds.add(fid);
+      else state.checkedFormulaIds.delete(fid);
+      return;
+    }
+    const tr = e.target.closest("tr[data-fid]");
+    if (tr) {
+      selectFormula(Number(tr.dataset.fid));
+    }
+  });
+
+  $("#formulaListBody").addEventListener("change", async (e) => {
+    const inp = e.target.closest("[data-inline]");
+    if (!inp) return;
+    const fid = Number(inp.dataset.fid);
+    const field = inp.dataset.inline;
+    let val = inp.type === "checkbox" ? inp.checked : inp.value;
+    if (["formula_type", "update_type", "update_time", "compute_order"].includes(field)) {
+      val = Number(val);
+    }
+    try {
+      const updated = await apiFetch(`/api/formulas/${fid}`, {
+        method: "PUT",
+        body: JSON.stringify({ [field]: val }),
+      });
+      if (state.draft && state.draft.id === fid) {
+        state.draft[field] = updated[field];
+        $("#editorTitle").textContent = `${state.draft.name} (${state.draft.code})`;
+      }
+      await refreshDefinitionsData(true);
+    } catch (err) {
+      toast(err.message, "error");
+      await refreshDefinitionsData(true);
+    }
+  });
+
+  // 定义主表列头排序
+  $$("#formulaListTable th.sortable").forEach((th) => {
+    th.addEventListener("click", () => {
+      const k = th.dataset.sortDef;
+      if (state.defSort.key === k) {
+        state.defSort.dir = state.defSort.dir === "asc" ? "desc" : "asc";
+      } else {
+        state.defSort = { key: k, dir: "asc" };
+      }
+      renderFormulaList();
+    });
+  });
+
+  // 监视主表列头排序
+  $$("#monitorTable th.sortable").forEach((th) => {
+    th.addEventListener("click", () => {
+      const k = th.dataset.sortMon;
+      if (state.monSort.key === k) {
+        state.monSort.dir = state.monSort.dir === "asc" ? "desc" : "asc";
+      } else {
+        state.monSort = { key: k, dir: "asc" };
+      }
+      renderMonitorTable();
+    });
+  });
+
+  // 下区表达式编辑器交互（行号槽 + 实时语法高亮 + Tab/Shift+Tab 缩进 + 光标位置 + 出错行跳转）
+  const exprInput = $("#formulaExprInput");
+  exprInput.addEventListener("input", (e) => {
+    if (!state.draft) return;
+    state.draft.formula_string = e.target.value;
+    state.editorErrorLine = null;
+    markDirty(true);
+    syncCodeEditorView();
+  });
+
+  exprInput.addEventListener("scroll", () => {
+    const hi = $("#codeHighlight");
+    const gutter = $("#codeGutter");
+    if (hi) {
+      hi.scrollTop = exprInput.scrollTop;
+      hi.scrollLeft = exprInput.scrollLeft;
+    }
+    if (gutter) gutter.scrollTop = exprInput.scrollTop;
+  });
+
+  exprInput.addEventListener("keyup", updateCodeCursorPos);
+  exprInput.addEventListener("click", updateCodeCursorPos);
+
+  exprInput.addEventListener("keydown", (e) => {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      if (e.shiftKey) {
+        const start = exprInput.selectionStart ?? 0;
+        const val = exprInput.value;
+        const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+        const lineText = val.slice(lineStart);
+        const rm = lineText.startsWith("  ") ? 2 : lineText.startsWith("\t") || lineText.startsWith(" ") ? 1 : 0;
+        if (rm > 0) {
+          exprInput.value = val.slice(0, lineStart) + val.slice(lineStart + rm);
+          const nextPos = Math.max(lineStart, start - rm);
+          exprInput.setSelectionRange(nextPos, nextPos);
+          if (state.draft) state.draft.formula_string = exprInput.value;
+          markDirty(true);
+          syncCodeEditorView();
+        }
+      } else {
+        insertIntoExpr("  ");
+      }
+    }
+  });
+
+  $("#checkOutputBox").addEventListener("click", () => {
+    if (state.editorErrorLine) jumpToCodeLine(state.editorErrorLine);
+  });
+
+  $("#btnExtractVars").addEventListener("click", () => extractVarsFromCode());
+  $("#btnCloneOperand").addEventListener("click", () => clonePreviousOperandRow());
+  $("#btnWhatIfPreview").addEventListener("click", () => openWhatIfModal());
+
+  $("#chkSyncQualTime").addEventListener("change", (e) => {
+    if (!state.draft) return;
+    state.draft.sync_qual_time = e.target.checked;
+    markDirty(true);
+  });
+
+  $("#editorPanel").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-insert]");
+    if (chip) insertIntoExpr(chip.dataset.insert);
+  });
+
+  $("#btnAddOperand").addEventListener("click", () => {
+    if (!state.draft) return;
+    const nextSlot = state.draft.operands.length + 1;
+    if (nextSlot > 100) return;
+    const existingNames = new Set(state.draft.operands.map((o) => (o.var_name || "").trim()));
+    let idx = 1;
+    let candidate = `x${idx}`;
+    while (existingNames.has(candidate)) {
+      idx += 1;
+      candidate = `x${idx}`;
+    }
+    state.draft.operands.push({
+      slot_index: nextSlot,
+      var_name: candidate,
+      role: "read",
+      db_path: "",
+      table_name: "",
+      pk: {},
+      column_name: "",
+      display_name: "",
+      default_value: null,
+    });
+    state.draft.val_num = state.draft.operands.length;
+    markDirty(true);
+    renderEditor();
+  });
+
+  $("#operandsBody").addEventListener("click", (e) => {
+    const inspectBtn = e.target.closest("[data-inspect-def-slot]");
+    if (inspectBtn && state.draft) {
+      const slot = Number(inspectBtn.dataset.inspectDefSlot);
+      const rtSnaps = Object.fromEntries(
+        ((state.draft.runtime && state.draft.runtime.operand_snapshot) || []).map((s) => [s.slot_index, s])
+      );
+      const snap = state.previewMap[slot] || rtSnaps[slot];
+      if (snap) openVectorModal(snap);
+      return;
+    }
+    const syncRenameBtn = e.target.closest("[data-sync-rename]");
+    if (syncRenameBtn) {
+      syncRenameVarInCode(Number(syncRenameBtn.dataset.syncRename));
+      return;
+    }
+    const pickBtn = e.target.closest("[data-pick-slot]");
+    if (pickBtn) {
+      openPickerModal(Number(pickBtn.dataset.pickSlot));
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-slot]");
+    if (delBtn && state.draft && state.draft.operands.length > 1) {
+      const slot = Number(delBtn.dataset.delSlot);
+      state.draft.operands = state.draft.operands
+        .filter((o) => o.slot_index !== slot)
+        .map((o, idx) => ({ ...o, slot_index: idx + 1 }));
+      state.draft.val_num = state.draft.operands.length;
+      markDirty(true);
+      renderEditor();
+    }
+  });
+
+  // 变量名与缺省值实时输入（保持光标焦点并实时校验 Python 命名规范与唯一性）
+  $("#operandsBody").addEventListener("input", (e) => {
+    const inp = e.target.closest("input[data-op-field]");
+    if (!inp || !state.draft) return;
+    const slot = Number(inp.dataset.slot);
+    const field = inp.dataset.opField;
+    const op = state.draft.operands.find((o) => o.slot_index === slot);
+    if (!op) return;
+    if (field === "var_name") {
+      op.var_name = inp.value.trim();
+      validateAllVarCellsInDom();
+      renderVarChips();
+      syncCodeEditorView();
+    } else if (field === "default_value") {
+      op.default_value = inp.value === "" ? null : Number(inp.value);
+    }
+    markDirty(true);
+  });
+
+  // 变量名失焦时刷新同步改名微按钮状态
+  $("#operandsBody").addEventListener(
+    "blur",
+    (e) => {
+      const inp = e.target.closest('input[data-op-field="var_name"]');
+      if (inp && state.draft) renderOperandsTable();
+    },
+    true
+  );
+
+  // 角色与 4 级 SQLite 级联下拉选择题事件
+  $("#operandsBody").addEventListener("change", async (e) => {
+    const sel = e.target.closest("select[data-op-field]");
+    if (!sel || !state.draft) return;
+    const slot = Number(sel.dataset.slot);
+    const field = sel.dataset.opField;
+    const op = state.draft.operands.find((o) => o.slot_index === slot);
+    if (!op) return;
+
+    if (field === "role") {
+      op.role = sel.value;
+      markDirty(true);
+      renderVarChips();
+      renderOperandsTable();
+      return;
+    }
+
+    if (field === "db_path") {
+      op.db_path = sel.value;
+      op.table_name = "";
+      op.pk = {};
+      op.column_name = "";
+      op.display_name = "";
+      markDirty(true);
+      renderOperandsTable();
+      if (op.db_path) {
+        const tables = await ensureDbTables(op.db_path);
+        if (tables.length === 1) {
+          op.table_name = tables[0].name;
+          await ensureTableDetail(op.db_path, op.table_name);
+        }
+        renderOperandsTable();
+      }
+      return;
+    }
+
+    if (field === "table_name") {
+      op.table_name = sel.value;
+      op.pk = {};
+      op.column_name = "";
+      op.display_name = "";
+      markDirty(true);
+      renderOperandsTable();
+      if (op.db_path && op.table_name) {
+        await ensureTableDetail(op.db_path, op.table_name);
+        renderOperandsTable();
+      }
+      return;
+    }
+
+    if (field === "row_pk") {
+      if (sel.value === "__MULTI__") {
+        renderOperandsTable();
+        openPickerModal(slot);
+        return;
+      }
+      if (sel.value === "__KEEP_MULTI__") {
+        return;
+      }
+      if (sel.value === "__EMPTY__" || !sel.value) {
+        op.pk = { mode: "empty" };
+        op.display_name = op.table_name && op.column_name ? `${op.table_name}.${op.column_name}[]` : "";
+      } else if (sel.value === "__ALL__") {
+        op.pk = { mode: "all" };
+        op.display_name = op.table_name && op.column_name ? `${op.table_name}.${op.column_name}[*]` : "";
+      } else {
+        const singlePk = JSON.parse(sel.value);
+        op.pk = { mode: "rows", pks: [singlePk] };
+        const detail = state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`];
+        const matched = detail && (detail.rows || []).find((r) => JSON.stringify(r.pk) === sel.value);
+        op.display_name = matched && op.column_name ? `${matched.row_label}.${op.column_name}` : "";
+      }
+      markDirty(true);
+      renderVarChips();
+      return;
+    }
+
+    if (field === "column_name") {
+      op.column_name = sel.value;
+      const detail = state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`];
+      const selPkStr = JSON.stringify(op.pk || {});
+      const matched = detail && (detail.rows || []).find((r) => JSON.stringify(r.pk) === selPkStr);
+      op.display_name = matched && op.column_name ? `${matched.row_label}.${op.column_name}` : "";
+      markDirty(true);
+      renderVarChips();
+    }
+  });
+
+  $("#btnCheckFormula").addEventListener("click", () => checkDraft());
+  $("#btnPreviewFormula").addEventListener("click", () => previewDraft());
+  $("#btnCalcSelected").addEventListener("click", () => calcSelectedAndWrite());
+  $("#btnSaveFormula").addEventListener("click", () => saveDraft());
+
+  // 多级目录 SQLite 拾取器弹窗事件
+  $("#btnClosePicker").addEventListener("click", closePickerModal);
+  $("#btnCancelPicker").addEventListener("click", closePickerModal);
+  $("#btnConfirmPicker").addEventListener("click", confirmPickerSelection);
+  $("#chkPickerHidden").addEventListener("change", () => loadPickerTree());
+  $("#pickerDbSearch").addEventListener("input", () => renderPickerDbTree());
+  $("#pickerTableSearch").addEventListener("input", () => renderPickerTables());
+
+  let rowSearchTimer = null;
+  $("#pickerRowSearch").addEventListener("input", () => {
+    clearTimeout(rowSearchTimer);
+    rowSearchTimer = setTimeout(() => {
+      if (state.picker.selectedTable) selectPickerTable(state.picker.selectedTable, 1);
+    }, 220);
+  });
+
+  $("#btnPickerPrev").addEventListener("click", () => {
+    if (state.picker.page > 1) selectPickerTable(state.picker.selectedTable, state.picker.page - 1);
+  });
+  $("#btnPickerNext").addEventListener("click", () => {
+    if (state.picker.rowsData && state.picker.page < state.picker.rowsData.total_pages) {
+      selectPickerTable(state.picker.selectedTable, state.picker.page + 1);
+    }
+  });
+
+  $("#pickerDbTree").addEventListener("click", (e) => {
+    const dirEl = e.target.closest("[data-fs-dir]");
+    if (dirEl) {
+      const p = dirEl.dataset.fsDir;
+      if (state.picker.expandedDirs.has(p)) state.picker.expandedDirs.delete(p);
+      else state.picker.expandedDirs.add(p);
+      renderPickerDbTree();
+      return;
+    }
+    const dbEl = e.target.closest("[data-fs-db]");
+    if (dbEl) {
+      selectPickerDb(dbEl.dataset.fsDb);
+    }
+  });
+
+  $("#pickerTableList").addEventListener("click", (e) => {
+    const tEl = e.target.closest("[data-pick-table]");
+    if (tEl) selectPickerTable(tEl.dataset.pickTable, 1);
+  });
+
+  $("#pickerColSelect").addEventListener("change", (e) => {
+    state.picker.selectedCol = e.target.value;
+    renderPickerGrid();
+    updatePickerPreview();
+  });
+
+  $("#btnPickerAllRows").addEventListener("click", () => {
+    state.picker.mode = "all";
+    state.picker.selectedPks = [];
+    renderPickerGrid();
+    updatePickerPreview();
+  });
+
+  $("#btnPickerEmptyRows").addEventListener("click", () => {
+    state.picker.mode = "empty";
+    state.picker.selectedPks = [];
+    renderPickerGrid();
+    updatePickerPreview();
+  });
+
+  const togglePickerRow = (rIdx) => {
+    const data = state.picker.rowsData;
+    if (!data || !data.rows[rIdx]) return;
+    const pk = data.rows[rIdx].pk;
+    const pkStr = JSON.stringify(pk);
+    if (state.picker.mode === "all") {
+      // 从全表切回本页其余行
+      state.picker.selectedPks = data.rows
+        .filter((_, idx) => idx !== rIdx)
+        .map((r) => r.pk);
+      state.picker.mode = state.picker.selectedPks.length ? "rows" : "empty";
+    } else {
+      const idx = state.picker.selectedPks.findIndex((p) => JSON.stringify(p) === pkStr);
+      if (idx >= 0) state.picker.selectedPks.splice(idx, 1);
+      else state.picker.selectedPks.push(pk);
+      state.picker.mode = state.picker.selectedPks.length ? "rows" : "empty";
+    }
+    renderPickerGrid();
+    updatePickerPreview();
+  };
+
+  $("#pickerDataHead").addEventListener("change", (e) => {
+    if (e.target.id !== "chkPickerPageAll") return;
+    const data = state.picker.rowsData;
+    if (!data) return;
+    if (e.target.checked) {
+      const existing = new Set(state.picker.selectedPks.map((p) => JSON.stringify(p)));
+      for (const r of data.rows) {
+        const s = JSON.stringify(r.pk);
+        if (!existing.has(s)) {
+          state.picker.selectedPks.push(r.pk);
+          existing.add(s);
+        }
+      }
+      state.picker.mode = state.picker.selectedPks.length ? "rows" : "empty";
+    } else {
+      const pageSet = new Set(data.rows.map((r) => JSON.stringify(r.pk)));
+      state.picker.selectedPks = state.picker.selectedPks.filter(
+        (p) => !pageSet.has(JSON.stringify(p))
+      );
+      state.picker.mode = state.picker.selectedPks.length ? "rows" : "empty";
+    }
+    renderPickerGrid();
+    updatePickerPreview();
+  });
+
+  $("#pickerDataBody").addEventListener("click", (e) => {
+    const chk = e.target.closest("[data-pick-row-idx]");
+    if (chk) {
+      togglePickerRow(Number(chk.dataset.pickRowIdx));
+      return;
+    }
+    const td = e.target.closest("td.pickable-cell");
+    if (td) {
+      state.picker.selectedCol = td.dataset.colName;
+      $("#pickerColSelect").value = state.picker.selectedCol;
+      togglePickerRow(Number(td.dataset.rowIdx));
+    }
+  });
+
+  $("#pickerDataBody").addEventListener("dblclick", (e) => {
+    const td = e.target.closest("td.pickable-cell");
+    if (td) {
+      const data = state.picker.rowsData;
+      const rIdx = Number(td.dataset.rowIdx);
+      if (data && data.rows[rIdx]) {
+        state.picker.selectedCol = td.dataset.colName;
+        state.picker.mode = "rows";
+        state.picker.selectedPks = [data.rows[rIdx].pk];
+        confirmPickerSelection();
+      }
+    }
+  });
+
+  // 实时监视视图事件
+  $("#monTypeFilter").addEventListener("change", () => refreshMonitor());
+  $("#monAppFilter").addEventListener("change", () => refreshMonitor());
+  $("#monStatusFilter").addEventListener("change", () => refreshMonitor());
+  $("#monSearchInput").addEventListener("input", () => refreshMonitor());
+  $("#btnMonRefresh").addEventListener("click", () => refreshMonitor());
+  $("#pollIntervalSelect").addEventListener("change", (e) => {
+    state.pollMode = e.target.value;
+    if (state.view === "monitor") startMonitorPolling();
+  });
+
+  // 趋势图变量与聚合方式切换
+  $("#trendVarSelect").addEventListener("change", (e) => {
+    state.trendVar = e.target.value;
+    state.chartHoverIdx = -1;
+    drawTrendChart();
+  });
+  $("#trendAggSelect").addEventListener("change", (e) => {
+    state.trendAgg = e.target.value;
+    state.chartHoverIdx = -1;
+    drawTrendChart();
+  });
+
+  // 监视快照点击数值弹出向量逐行对照弹窗
+  $("#monOperandsBody").addEventListener("click", (e) => {
+    const trig = e.target.closest("[data-inspect-mon-slot]");
+    if (!trig) return;
+    const slot = Number(trig.dataset.inspectMonSlot);
+    const cur = (state.monitorData.formulas || []).find((x) => x.id === state.monSelectedId);
+    const snaps = (cur && cur.runtime && cur.runtime.operand_snapshot) || [];
+    const snap = snaps.find((s) => s.slot_index === slot);
+    if (snap) openVectorModal(snap);
+  });
+
+  // 向量对照弹窗事件
+  const closeVectorModal = () => $("#vectorModal").classList.add("hidden");
+  $("#btnCloseVectorModal").addEventListener("click", closeVectorModal);
+  $("#btnOkVectorModal").addEventListener("click", closeVectorModal);
+  $("#vectorSearchInput").addEventListener("input", renderVectorModalRows);
+  $("#chkVectorOnlyChanged").addEventListener("change", renderVectorModalRows);
+
+  // What-If 模拟试算弹窗事件
+  const closeWhatIfModal = () => $("#whatIfModal").classList.add("hidden");
+  $("#btnCloseWhatIf").addEventListener("click", closeWhatIfModal);
+  $("#btnCancelWhatIf").addEventListener("click", closeWhatIfModal);
+  $("#btnResetWhatIf").addEventListener("click", () => {
+    $$("#whatIfBody input[data-wi-input]").forEach((inp) => (inp.value = ""));
+    $$("#whatIfBody [data-wi-out]").forEach((td) => (td.textContent = "—"));
+    $("#whatIfOutput").className = "check-output";
+    $("#whatIfOutput").textContent = "—";
+  });
+  $("#btnRunWhatIf").addEventListener("click", () => runWhatIfPreview());
+
+  // 依赖拓扑弹窗事件
+  const closeDepsModal = () => $("#depsModal").classList.add("hidden");
+  $("#btnCloseDeps").addEventListener("click", closeDepsModal);
+  $("#btnRefreshDeps").addEventListener("click", () => loadAndRenderDeps());
+  $("#chkDepsEnabledOnly").addEventListener("change", () => loadAndRenderDeps());
+  $("#depsModal").addEventListener("click", async (e) => {
+    const jump = e.target.closest("[data-jump-fid]");
+    if (!jump) return;
+    const fid = Number(jump.dataset.jumpFid);
+    closeDepsModal();
+    switchView("definitions");
+    await refreshDefinitionsData(false);
+    selectFormula(fid, true);
+  });
+
+  // 页签切回前台自动刷新监视
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.view === "monitor") {
+      refreshMonitor().catch(() => {});
+    }
+  });
+
+  $("#btnClearHistory").addEventListener("click", () => {
+    openConfirm(I18N.t("confirm.clearHistory"), async () => {
+      try {
+        const res = await apiFetch("/api/history", { method: "DELETE" });
+        toast(I18N.t("toast.clearedHistory", { n: res.cleared }), "ok");
+        await refreshMonitor();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+
+  $("#monitorBody").addEventListener("click", async (e) => {
+    const calcBtn = e.target.closest("[data-mon-calc]");
+    if (calcBtn) {
+      e.stopPropagation();
+      const fid = Number(calcBtn.dataset.monCalc);
+      try {
+        const res = await apiFetch(`/api/formulas/${fid}/calc`, {
+          method: "POST",
+          body: JSON.stringify({ write_back: true }),
+        });
+        toast(
+          res.ok ? I18N.t("toast.calcOk", { code: res.code, val: fmtNum(res.output_value, 4) }) : res.error,
+          res.ok ? "ok" : "error"
+        );
+        state.monSelectedId = fid;
+        await refreshMonitor();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+      return;
+    }
+    const editBtn = e.target.closest("[data-mon-edit]");
+    if (editBtn) {
+      e.stopPropagation();
+      const fid = Number(editBtn.dataset.monEdit);
+      switchView("definitions");
+      await refreshDefinitionsData(false);
+      selectFormula(fid, true);
+      return;
+    }
+    const tr = e.target.closest("tr[data-mon-fid]");
+    if (tr) {
+      state.monSelectedId = Number(tr.dataset.monFid);
+      renderMonitorTable();
+      await refreshMonitorDetail();
+    }
+  });
+
+  $("#btnMonPreview").addEventListener("click", async () => {
+    if (!state.monSelectedId) return;
+    try {
+      const res = await apiFetch("/api/formulas/preview", {
+        method: "POST",
+        body: JSON.stringify({ formula_id: state.monSelectedId }),
+      });
+      toast(
+        res.ok ? `${res.code}: ${fmtNum(res.output_value, 4)} (preview)` : res.error,
+        res.ok ? "ok" : "error"
+      );
+      const cur = (state.monitorData.formulas || []).find((x) => x.id === state.monSelectedId);
+      if (cur) {
+        cur.runtime = { ...(cur.runtime || {}), operand_snapshot: res.operands || [] };
+        renderMonitorOperands(cur);
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("#btnMonCalc").addEventListener("click", async () => {
+    if (!state.monSelectedId) return;
+    try {
+      const res = await apiFetch(`/api/formulas/${state.monSelectedId}/calc`, {
+        method: "POST",
+        body: JSON.stringify({ write_back: true }),
+      });
+      toast(
+        res.ok ? I18N.t("toast.calcOk", { code: res.code, val: fmtNum(res.output_value, 4) }) : res.error,
+        res.ok ? "ok" : "error"
+      );
+      await refreshMonitor();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("#btnMonLocateDef").addEventListener("click", async () => {
+    if (!state.monSelectedId) return;
+    const fid = state.monSelectedId;
+    switchView("definitions");
+    await refreshDefinitionsData(false);
+    selectFormula(fid, true);
+  });
+
+  $$(".subtab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.monSubtab = btn.dataset.subtab;
+      $$(".subtab").forEach((b) => b.classList.toggle("is-active", b === btn));
+      $("#monOperandsWrap").classList.toggle("hidden", state.monSubtab !== "operands");
+      $("#monLogsWrap").classList.toggle("hidden", state.monSubtab !== "logs");
+      const cur = (state.monitorData.formulas || []).find((x) => x.id === state.monSelectedId);
+      if (cur) renderMonitorOperands(cur);
+    });
+  });
+
+  // 趋势图鼠标十字准星与窗口缩放重绘
+  const canvas = $("#trendCanvas");
+  canvas.addEventListener("mousemove", (e) => {
+    const pts = extractTrendSeries();
+    if (!pts.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const plotW = Math.max(20, rect.width - 72);
+    const frac = Math.min(1, Math.max(0, (x - 56) / plotW));
+    state.chartHoverIdx =
+      pts.length === 1 ? 0 : Math.round(frac * (pts.length - 1));
+    drawTrendChart();
+  });
+  canvas.addEventListener("mouseleave", () => {
+    state.chartHoverIdx = -1;
+    drawTrendChart();
+  });
+  window.addEventListener("resize", () => {
+    if (state.view === "monitor") drawTrendChart();
+  });
+
+  // 高危确认弹窗
+  $("#btnConfirmCancel").addEventListener("click", closeConfirm);
+  $("#btnConfirmOk").addEventListener("click", async () => {
+    const cb = state.confirmCb;
+    closeConfirm();
+    if (cb) await cb();
+  });
+
+  // 全局工程快捷键：Ctrl+S 保存 / Ctrl+Enter 试算 / Ctrl+Shift+V 校核 / Esc 关闭弹窗
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && state.view === "definitions") {
+      e.preventDefault();
+      saveDraft();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && state.view === "definitions") {
+      e.preventDefault();
+      previewDraft();
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v" && state.view === "definitions") {
+      e.preventDefault();
+      checkDraft();
+    } else if (e.key === "Escape") {
+      if (state.picker.open) closePickerModal();
+      closeConfirm();
+      $("#typeModal").classList.add("hidden");
+      $("#vectorModal").classList.add("hidden");
+      $("#whatIfModal").classList.add("hidden");
+      $("#depsModal").classList.add("hidden");
+    }
+  });
+}
+
+/* ---------------- 可拖拽 + 一键隐藏/显示分割条控制器 ---------------- */
+
+const LAYOUT_STORAGE_KEY = "formula_layout_v1";
+
+const SPLITTER_SPECS = {
+  // 公式定义：左分类树 <-> 右主区（折叠左侧分类树）
+  defTree: {
+    container: "#defGrid",
+    bar: "#splitDefTree",
+    axis: "x",
+    cssVar: "--def-tree-w",
+    collapseSide: "prev", // prev=左侧/上方，next=右侧/下方
+    unit: "px",
+    defaultVal: 224,
+    min: 148,
+    maxRatio: 0.45,
+    snapHidePx: 64,
+    arrowOpen: "‹",
+    arrowClosed: "›",
+  },
+  // 公式定义：上公式列表 <-> 下公式编辑器（折叠下方编辑器）
+  defMain: {
+    container: "#defMain",
+    bar: "#splitDefMain",
+    axis: "y",
+    cssVar: "--def-list-h",
+    collapseSide: "next",
+    unit: "%",
+    defaultVal: 46,
+    min: 16,
+    max: 84,
+    snapHidePx: 72,
+    arrowOpen: "▾",
+    arrowClosed: "▴",
+  },
+  // 公式编辑：左表达式区 <-> 右操作数绑定表（折叠左侧表达式区）
+  defEditor: {
+    container: "#editorSplit",
+    bar: "#splitDefEditor",
+    axis: "x",
+    cssVar: "--def-expr-w",
+    collapseSide: "prev",
+    unit: "px",
+    defaultVal: 340,
+    min: 200,
+    maxRatio: 0.65,
+    snapHidePx: 80,
+    arrowOpen: "‹",
+    arrowClosed: "›",
+  },
+  // 实时监视：左监视主表 <-> 右实时检视器（折叠右侧检视器）
+  monMain: {
+    container: "#monitorGrid",
+    bar: "#splitMonMain",
+    axis: "x",
+    cssVar: "--mon-list-w",
+    collapseSide: "next",
+    unit: "%",
+    defaultVal: 57,
+    min: 25,
+    max: 82,
+    snapHidePx: 96,
+    arrowOpen: "›",
+    arrowClosed: "‹",
+  },
+  // 实时检视器：上趋势图 <-> 下操作数/日志（折叠上方趋势图）
+  monDetail: {
+    container: "#monDetailBody",
+    bar: "#splitMonDetail",
+    axis: "y",
+    cssVar: "--mon-chart-h",
+    collapseSide: "prev",
+    unit: "%",
+    defaultVal: 48,
+    min: 18,
+    max: 82,
+    snapHidePx: 68,
+    arrowOpen: "▴",
+    arrowClosed: "▾",
+  },
+};
+
+function loadLayoutState() {
+  try {
+    const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLayoutState(layout) {
+  try {
+    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
+  } catch {
+    // 忽略隐私模式存储限制
+  }
+}
+
+function initSplitters() {
+  const saved = loadLayoutState();
+
+  const applySpec = (key) => {
+    const spec = SPLITTER_SPECS[key];
+    const container = $(spec.container);
+    const bar = $(spec.bar);
+    if (!container || !bar) return;
+    const entry = saved[key] || { value: spec.defaultVal, collapsed: false };
+    const val = Number.isFinite(entry.value) ? entry.value : spec.defaultVal;
+    const collapsed = Boolean(entry.collapsed);
+
+    container.style.setProperty(spec.cssVar, `${val}${spec.unit}`);
+    container.classList.toggle("is-collapsed", collapsed);
+    bar.classList.toggle("is-collapsed-bar", collapsed);
+
+    const toggleBtn = bar.querySelector("[data-splitter-toggle]");
+    if (toggleBtn) {
+      toggleBtn.textContent = collapsed ? spec.arrowClosed : spec.arrowOpen;
+    }
+    if (key === "monMain" || key === "monDetail") {
+      requestAnimationFrame(drawTrendChart);
+    }
+  };
+
+  const toggleCollapse = (key) => {
+    const spec = SPLITTER_SPECS[key];
+    const entry = saved[key] || { value: spec.defaultVal, collapsed: false };
+    entry.collapsed = !entry.collapsed;
+    if (!entry.collapsed && (!Number.isFinite(entry.value) || entry.value <= 0)) {
+      entry.value = spec.defaultVal;
+    }
+    saved[key] = entry;
+    saveLayoutState(saved);
+    applySpec(key);
+  };
+
+  for (const key of Object.keys(SPLITTER_SPECS)) {
+    const spec = SPLITTER_SPECS[key];
+    const container = $(spec.container);
+    const bar = $(spec.bar);
+    if (!container || !bar) continue;
+
+    applySpec(key);
+
+    const toggleBtn = bar.querySelector("[data-splitter-toggle]");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+      toggleBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleCollapse(key);
+      });
+    }
+
+    bar.addEventListener("dblclick", (e) => {
+      if (e.target.closest("[data-splitter-toggle]")) return;
+      toggleCollapse(key);
+    });
+
+    bar.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest("[data-splitter-toggle]")) return;
+      e.preventDefault();
+
+      const rect = container.getBoundingClientRect();
+      const total = spec.axis === "x" ? rect.width : rect.height;
+      if (total <= 20) return;
+
+      bar.classList.add("is-dragging");
+      document.body.classList.add(spec.axis === "x" ? "is-resizing-col" : "is-resizing-row");
+      bar.setPointerCapture?.(e.pointerId);
+
+      const entry = saved[key] || { value: spec.defaultVal, collapsed: false };
+      let lastOpenValue = Number.isFinite(entry.value) ? entry.value : spec.defaultVal;
+
+      const onMove = (ev) => {
+        const pos = spec.axis === "x" ? ev.clientX - rect.left : ev.clientY - rect.top;
+        const distFromCollapseEdge = spec.collapseSide === "prev" ? pos : total - pos;
+
+        if (distFromCollapseEdge <= spec.snapHidePx) {
+          saved[key] = { value: lastOpenValue, collapsed: true };
+          applySpec(key);
+          return;
+        }
+
+        let nextVal;
+        if (spec.unit === "px") {
+          const maxPx = Math.max(spec.min, Math.round(total * (spec.maxRatio || 0.6)));
+          nextVal = Math.round(Math.min(maxPx, Math.max(spec.min, pos)));
+        } else {
+          const pct = (pos / total) * 100;
+          nextVal = Number(Math.min(spec.max, Math.max(spec.min, pct)).toFixed(2));
+        }
+        lastOpenValue = nextVal;
+        saved[key] = { value: nextVal, collapsed: false };
+        applySpec(key);
+      };
+
+      const onUp = () => {
+        bar.classList.remove("is-dragging");
+        document.body.classList.remove("is-resizing-col", "is-resizing-row");
+        saveLayoutState(saved);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (state.view === "monitor") requestAnimationFrame(drawTrendChart);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+  }
+}
+
+/* ---------------- 初始化入口 ---------------- */
+
+async function bootstrap() {
+  const savedTheme = localStorage.getItem("formula_theme") || "slate-daylight";
+  applyTheme(savedTheme);
+  $("#langSelect").value = I18N.lang;
+  I18N.apply();
+  initSplitters();
+  bindEvents();
+
+  try {
+    await loadMeta();
+    await refreshDefinitionsData(false);
+    refreshDepsBadge();
+    switchView(state.view, false);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+document.addEventListener("DOMContentLoaded", bootstrap);

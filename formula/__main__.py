@@ -1,0 +1,54 @@
+"""Formula Studio Web 服务 CLI 启动入口。"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import uvicorn
+
+from .app import create_app
+from .config import DEFAULT_FORMULA_DB, DEFAULT_HOST, DEFAULT_PORT, DEFAULT_WORKSPACE_ROOT
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="启动公式定义与监视 Web 工作台")
+    parser.add_argument("--host", default=DEFAULT_HOST, help=f"监听地址（默认 {DEFAULT_HOST}）")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"监听端口（默认 {DEFAULT_PORT}）")
+    parser.add_argument(
+        "--workspace-root",
+        default=str(DEFAULT_WORKSPACE_ROOT),
+        help=f"输入/输出 SQLite 数据库工作根目录（默认 {DEFAULT_WORKSPACE_ROOT}）",
+    )
+    parser.add_argument(
+        "--formula-db",
+        default=str(DEFAULT_FORMULA_DB),
+        help=f"公式定义 SQLite 数据库路径（默认 {DEFAULT_FORMULA_DB}）",
+    )
+    parser.add_argument(
+        "--no-scheduler",
+        action="store_true",
+        help="禁用内置后台周期调度（仅提供 Web 定义与手动/外部监视）",
+    )
+    parser.add_argument(
+        "--tick",
+        type=float,
+        default=1.0,
+        help="周期调度轮询间隔（秒，默认 1.0）",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_arg_parser().parse_args(argv)
+    app = create_app(
+        formula_db=Path(args.formula_db),
+        workspace_root=Path(args.workspace_root),
+        enable_scheduler=not args.no_scheduler,
+        scheduler_tick=args.tick,
+    )
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

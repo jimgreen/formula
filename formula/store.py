@@ -1,0 +1,1281 @@
+"""formula.db 公式定义与监视运行态持久化仓储层。"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .config import normalize_relative_db_path
+from .parser import normalize_role, validate_var_name
+from .rtdb_schema import sync_table_registry
+
+DEFAULT_FORMULA_TYPES: list[tuple[int, str, int, str]] = [
+    (1, "遥测计算", 10, "遥测点换算、加权与合成"),
+    (2, "功率统计", 20, "母线、支路与机组总有功/无功统计"),
+    (3, "效率与损耗", 30, "变换器效率、线损与储能充放效率"),
+    (4, "状态与逻辑", 40, "越限标志、条件切换与组合状态"),
+]
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS sys_formula_type (
+    type_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    remark TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sys_formula_define (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    target_app TEXT NOT NULL DEFAULT 'scada',
+    formula_type INTEGER NOT NULL DEFAULT 1,
+    update_type INTEGER NOT NULL DEFAULT 1,
+    update_time INTEGER NOT NULL DEFAULT 5,
+    trigger_time INTEGER NOT NULL DEFAULT 0,
+    compute_order INTEGER NOT NULL DEFAULT 100,
+    formula_string TEXT NOT NULL DEFAULT 'y = x1',
+    val_num INTEGER NOT NULL DEFAULT 2,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sync_qual_time INTEGER NOT NULL DEFAULT 1,
+    operands_json TEXT NOT NULL DEFAULT '[]',
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (formula_type) REFERENCES sys_formula_type(type_id)
+);
+
+CREATE TABLE IF NOT EXISTS sys_formula_operand (
+    formula_id INTEGER NOT NULL,
+    slot_index INTEGER NOT NULL,
+    var_name TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('read', 'write', 'readwrite')),
+    db_path TEXT NOT NULL DEFAULT '',
+    table_name TEXT NOT NULL DEFAULT '',
+    pk_json TEXT NOT NULL DEFAULT '{}',
+    column_name TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    default_value REAL,
+    PRIMARY KEY (formula_id, slot_index),
+    UNIQUE (formula_id, var_name),
+    FOREIGN KEY (formula_id) REFERENCES sys_formula_define(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS formula_runtime_state (
+    formula_id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'idle',
+    last_run_at TEXT,
+    last_epoch_ms INTEGER,
+    duration_ms REAL,
+    prev_output REAL,
+    output_value REAL,
+    write_back INTEGER NOT NULL DEFAULT 0,
+    operand_snapshot_json TEXT NOT NULL DEFAULT '[]',
+    error_message TEXT NOT NULL DEFAULT '',
+    run_count INTEGER NOT NULL DEFAULT 0,
+    error_count INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (formula_id) REFERENCES sys_formula_define(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS formula_calc_history (
+    history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    formula_id INTEGER NOT NULL,
+    run_at TEXT NOT NULL,
+    epoch_ms INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    prev_output REAL,
+    output_value REAL,
+    duration_ms REAL,
+    write_back INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT NOT NULL DEFAULT '',
+    operand_snapshot_json TEXT NOT NULL DEFAULT '[]',
+    FOREIGN KEY (formula_id) REFERENCES sys_formula_define(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_formula_define_type ON sys_formula_define(formula_type, compute_order, id);
+CREATE INDEX IF NOT EXISTS idx_formula_define_app ON sys_formula_define(target_app, enabled, compute_order);
+CREATE INDEX IF NOT EXISTS idx_formula_history_fid_time ON formula_calc_history(formula_id, epoch_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_formula_history_time ON formula_calc_history(epoch_ms DESC);
+"""
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="milliseconds")
+
+
+def _default_var_name(slot_index: int, role: str) -> str:
+    if slot_index == 1 and role in ("write", "readwrite"):
+        return "y"
+    return f"x{slot_index - 1}" if slot_index > 1 else f"v{slot_index}"
+
+
+class FormulaStore:
+    """formula.db SQLite 仓储封装。"""
+
+    def __init__(
+        self,
+        formula_db: Path,
+        workspace_root: Path,
+        *,
+        history_limit_per_formula: int = 500,
+    ) -> None:
+        self.formula_db = Path(formula_db).resolve()
+        self.workspace_root = Path(workspace_root).resolve()
+        self.history_limit_per_formula = max(20, int(history_limit_per_formula))
+        self._rev_lock = threading.Lock()
+        self._revision: int = 1
+        self.initialize()
+
+    @property
+    def revision(self) -> int:
+        with self._rev_lock:
+            return self._revision
+
+    def bump_revision(self) -> int:
+        with self._rev_lock:
+            self._revision += 1
+            return self._revision
+
+    def _connect(self) -> sqlite3.Connection:
+        self.formula_db.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.formula_db), timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        return conn
+
+    def _migrate_operand_table_if_needed(self, conn: sqlite3.Connection) -> None:
+        """无损迁移旧版 sys_formula_operand（补充 var_name 并升级角色为 read/write/readwrite）。"""
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='sys_formula_operand'"
+        ).fetchone()
+        if row is None:
+            return
+        ddl = row["sql"] or ""
+        cols = {c[1] for c in conn.execute("PRAGMA table_info(sys_formula_operand)").fetchall()}
+        if "var_name" in cols and "'readwrite'" in ddl:
+            return
+
+        old_rows = conn.execute("SELECT * FROM sys_formula_operand ORDER BY formula_id, slot_index").fetchall()
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with conn:
+                conn.execute("ALTER TABLE sys_formula_operand RENAME TO _sys_formula_operand_old")
+                conn.execute(
+                    """
+                    CREATE TABLE sys_formula_operand (
+                        formula_id INTEGER NOT NULL,
+                        slot_index INTEGER NOT NULL,
+                        var_name TEXT NOT NULL,
+                        role TEXT NOT NULL CHECK(role IN ('read', 'write', 'readwrite')),
+                        db_path TEXT NOT NULL DEFAULT '',
+                        table_name TEXT NOT NULL DEFAULT '',
+                        pk_json TEXT NOT NULL DEFAULT '{}',
+                        column_name TEXT NOT NULL DEFAULT '',
+                        display_name TEXT NOT NULL DEFAULT '',
+                        default_value REAL,
+                        PRIMARY KEY (formula_id, slot_index),
+                        UNIQUE (formula_id, var_name),
+                        FOREIGN KEY (formula_id) REFERENCES sys_formula_define(id) ON DELETE CASCADE
+                    )
+                    """
+                )
+                migrated_by_fid: dict[int, list[dict[str, Any]]] = {}
+                for r in old_rows:
+                    fid = r["formula_id"]
+                    slot = int(r["slot_index"])
+                    new_role = normalize_role(r["role"], default="write" if slot == 1 else "read")
+                    raw_name = r["var_name"] if "var_name" in cols else ""
+                    vname = str(raw_name or "").strip() or _default_var_name(slot, new_role)
+                    conn.execute(
+                        """
+                        INSERT INTO sys_formula_operand(
+                            formula_id, slot_index, var_name, role, db_path, table_name,
+                            pk_json, column_name, display_name, default_value
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            fid,
+                            slot,
+                            vname,
+                            new_role,
+                            r["db_path"],
+                            r["table_name"],
+                            r["pk_json"],
+                            r["column_name"],
+                            r["display_name"],
+                            r["default_value"],
+                        ),
+                    )
+                    migrated_by_fid.setdefault(fid, []).append(
+                        {
+                            "slot_index": slot,
+                            "var_name": vname,
+                            "role": new_role,
+                            "db_path": r["db_path"],
+                            "table_name": r["table_name"],
+                            "pk": json.loads(r["pk_json"] or "{}"),
+                            "column_name": r["column_name"],
+                            "display_name": r["display_name"],
+                            "default_value": r["default_value"],
+                        }
+                    )
+                for fid, ops in migrated_by_fid.items():
+                    conn.execute(
+                        "UPDATE sys_formula_define SET operands_json = ? WHERE id = ?",
+                        (json.dumps(ops, ensure_ascii=False), fid),
+                    )
+                # 将旧的默认样例 '$1 = $2' 同步为 'y = x1'（仅当操作数确实是默认 y/x1 时）
+                conn.execute(
+                    "UPDATE sys_formula_define SET formula_string = 'y = x1' WHERE TRIM(formula_string) = '$1 = $2'"
+                )
+                conn.execute("DROP TABLE _sys_formula_operand_old")
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    def initialize(self) -> None:
+        """初始化表结构、WAL 日志模式、默认分类、旧库迁移与 RTDB 结构登记。"""
+        conn = self._connect()
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(SCHEMA_SQL)
+            self._migrate_operand_table_if_needed(conn)
+            now = _now_iso()
+            with conn:
+                cnt = conn.execute("SELECT COUNT(*) FROM sys_formula_type").fetchone()[0]
+                if cnt == 0:
+                    conn.executemany(
+                        """
+                        INSERT INTO sys_formula_type(type_id, name, sort_order, remark, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        [(tid, name, order, remark, now, now) for tid, name, order, remark in DEFAULT_FORMULA_TYPES],
+                    )
+                sync_table_registry(
+                    conn,
+                    self.formula_db,
+                    "sys_formula_type",
+                    "公式分类表",
+                    {"type_id": "分类号", "name": "分类名称", "sort_order": "排序", "remark": "备注"},
+                )
+                sync_table_registry(
+                    conn,
+                    self.formula_db,
+                    "sys_formula_define",
+                    "公式定义表",
+                    {
+                        "id": "ID",
+                        "code": "英文标识",
+                        "name": "中文名称",
+                        "target_app": "目标应用",
+                        "formula_type": "公式分类",
+                        "update_type": "更新类型",
+                        "update_time": "更新周期(s)",
+                        "trigger_time": "触发周期(s)",
+                        "compute_order": "优先级",
+                        "formula_string": "Python公式代码",
+                        "val_num": "变量个数",
+                        "enabled": "启用状态",
+                        "sync_qual_time": "联动更新质量与时标",
+                    },
+                )
+                sync_table_registry(
+                    conn,
+                    self.formula_db,
+                    "sys_formula_operand",
+                    "公式变量映射表",
+                    {
+                        "formula_id": "公式ID",
+                        "slot_index": "顺序号",
+                        "var_name": "变量名",
+                        "role": "角色(read/write/readwrite)",
+                        "db_path": "数据库相对路径",
+                        "table_name": "表名",
+                        "pk_json": "行主键定位",
+                        "column_name": "字段名",
+                        "display_name": "显示名称",
+                        "default_value": "缺省值",
+                    },
+                )
+                sync_table_registry(
+                    conn,
+                    self.formula_db,
+                    "formula_runtime_state",
+                    "公式运行监视状态表",
+                )
+                sync_table_registry(
+                    conn,
+                    self.formula_db,
+                    "formula_calc_history",
+                    "公式计算历史记录表",
+                )
+        finally:
+            conn.close()
+
+    # -------------------- 公式分类管理 --------------------
+
+    def list_types(self) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT t.type_id, t.name, t.sort_order, t.remark, t.created_at, t.updated_at,
+                       COUNT(f.id) AS formula_count,
+                       SUM(CASE WHEN f.enabled = 1 THEN 1 ELSE 0 END) AS enabled_count
+                FROM sys_formula_type t
+                LEFT JOIN sys_formula_define f ON f.formula_type = t.type_id
+                GROUP BY t.type_id
+                ORDER BY t.sort_order ASC, t.type_id ASC
+                """
+            ).fetchall()
+            return [
+                {
+                    "type_id": r["type_id"],
+                    "name": r["name"],
+                    "sort_order": r["sort_order"],
+                    "remark": r["remark"],
+                    "formula_count": r["formula_count"],
+                    "enabled_count": r["enabled_count"] or 0,
+                    "created_at": r["created_at"],
+                    "updated_at": r["updated_at"],
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def create_type(self, name: str, sort_order: int | None = None, remark: str = "") -> dict[str, Any]:
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise ValueError("分类名称不能为空")
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            with conn:
+                next_id = (
+                    conn.execute("SELECT COALESCE(MAX(type_id), 0) + 1 FROM sys_formula_type").fetchone()[0]
+                )
+                order = int(sort_order) if sort_order is not None else next_id * 10
+                conn.execute(
+                    """
+                    INSERT INTO sys_formula_type(type_id, name, sort_order, remark, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (next_id, clean_name, order, remark.strip(), now, now),
+                )
+            return {
+                "type_id": next_id,
+                "name": clean_name,
+                "sort_order": order,
+                "remark": remark.strip(),
+                "formula_count": 0,
+                "enabled_count": 0,
+                "created_at": now,
+                "updated_at": now,
+            }
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"分类名称已存在: {clean_name}") from exc
+        finally:
+            conn.close()
+
+    def update_type(
+        self,
+        type_id: int,
+        *,
+        name: str | None = None,
+        sort_order: int | None = None,
+        remark: str | None = None,
+    ) -> dict[str, Any]:
+        conn = self._connect()
+        try:
+            cur_row = conn.execute(
+                "SELECT * FROM sys_formula_type WHERE type_id = ?", (type_id,)
+            ).fetchone()
+            if cur_row is None:
+                raise KeyError(f"公式分类不存在: {type_id}")
+            new_name = cur_row["name"] if name is None else name.strip()
+            if not new_name:
+                raise ValueError("分类名称不能为空")
+            new_order = cur_row["sort_order"] if sort_order is None else int(sort_order)
+            new_remark = cur_row["remark"] if remark is None else remark.strip()
+            now = _now_iso()
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE sys_formula_type
+                    SET name = ?, sort_order = ?, remark = ?, updated_at = ?
+                    WHERE type_id = ?
+                    """,
+                    (new_name, new_order, new_remark, now, type_id),
+                )
+            return next(t for t in self.list_types() if t["type_id"] == type_id)
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"分类名称已存在: {name}") from exc
+        finally:
+            conn.close()
+
+    def delete_type(self, type_id: int) -> None:
+        conn = self._connect()
+        try:
+            cnt = conn.execute(
+                "SELECT COUNT(*) FROM sys_formula_define WHERE formula_type = ?", (type_id,)
+            ).fetchone()[0]
+            if cnt > 0:
+                raise ValueError(f"该分类下仍有 {cnt} 条公式，请先清空或迁移后再删除")
+            with conn:
+                cur = conn.execute("DELETE FROM sys_formula_type WHERE type_id = ?", (type_id,))
+                if cur.rowcount == 0:
+                    raise KeyError(f"公式分类不存在: {type_id}")
+        finally:
+            conn.close()
+
+    def clear_type_formulas(self, type_id: int) -> int:
+        conn = self._connect()
+        try:
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM sys_formula_define WHERE formula_type = ?", (type_id,)
+                )
+                removed = cur.rowcount
+        finally:
+            conn.close()
+        self.bump_revision()
+        return removed
+
+    # -------------------- 变量映射标准化与校验 --------------------
+
+    def _normalize_operands(self, operands: list[dict[str, Any]], val_num: int | None = None) -> list[dict[str, Any]]:
+        if not operands:
+            count = max(1, int(val_num or 2))
+            return [
+                {
+                    "slot_index": idx,
+                    "var_name": _default_var_name(idx, "write" if idx == 1 else "read"),
+                    "role": "write" if idx == 1 else "read",
+                    "db_path": "",
+                    "table_name": "",
+                    "pk": {},
+                    "column_name": "",
+                    "display_name": "",
+                    "default_value": None,
+                }
+                for idx in range(1, count + 1)
+            ]
+
+        normalized: list[dict[str, Any]] = []
+        seen_names: set[str] = set()
+        ordered = sorted(
+            enumerate(operands, start=1),
+            key=lambda pair: int(pair[1].get("slot_index") or pair[0]),
+        )
+        for new_slot, (_, item) in enumerate(ordered, start=1):
+            role = normalize_role(item.get("role"), default="write" if new_slot == 1 else "read")
+            raw_vname = str(item.get("var_name") or "").strip()
+            if not raw_vname:
+                raw_vname = _default_var_name(new_slot, role)
+            ok_name, err_name = validate_var_name(raw_vname)
+            if not ok_name:
+                raise ValueError(err_name)
+            if raw_vname in seen_names:
+                raise ValueError(f"变量名重复: '{raw_vname}'")
+            seen_names.add(raw_vname)
+
+            raw_db = str(item.get("db_path") or "").strip()
+            rel_db = normalize_relative_db_path(raw_db, self.workspace_root) if raw_db else ""
+            pk = item.get("pk")
+            if pk is None and "pk_json" in item:
+                pk_raw = item["pk_json"]
+                pk = json.loads(pk_raw) if isinstance(pk_raw, str) and pk_raw else {}
+            if pk is None:
+                pk = {}
+            if not isinstance(pk, dict):
+                raise ValueError(f"变量 '{raw_vname}' 主键定位必须为对象")
+            dval = item.get("default_value")
+            dval_num = None if (dval == "" or dval is None) else float(dval)
+
+            normalized.append(
+                {
+                    "slot_index": new_slot,
+                    "var_name": raw_vname,
+                    "role": role,
+                    "db_path": rel_db,
+                    "table_name": str(item.get("table_name") or "").strip(),
+                    "pk": pk,
+                    "column_name": str(item.get("column_name") or "").strip(),
+                    "display_name": str(item.get("display_name") or "").strip(),
+                    "default_value": dval_num,
+                }
+            )
+        return normalized
+
+    def _hydrate_formula_rows(
+        self, conn: sqlite3.Connection, rows: list[sqlite3.Row]
+    ) -> list[dict[str, Any]]:
+        if not rows:
+            return []
+        ids = [r["id"] for r in rows]
+        placeholders = ",".join("?" for _ in ids)
+
+        op_rows = conn.execute(
+            f"""
+            SELECT * FROM sys_formula_operand
+            WHERE formula_id IN ({placeholders})
+            ORDER BY formula_id ASC, slot_index ASC
+            """,
+            ids,
+        ).fetchall()
+        ops_by_fid: dict[int, list[dict[str, Any]]] = {fid: [] for fid in ids}
+        for op in op_rows:
+            ops_by_fid[op["formula_id"]].append(
+                {
+                    "slot_index": op["slot_index"],
+                    "var_name": op["var_name"],
+                    "role": op["role"],
+                    "db_path": op["db_path"],
+                    "table_name": op["table_name"],
+                    "pk": json.loads(op["pk_json"] or "{}"),
+                    "column_name": op["column_name"],
+                    "display_name": op["display_name"],
+                    "default_value": op["default_value"],
+                }
+            )
+
+        rt_rows = conn.execute(
+            f"SELECT * FROM formula_runtime_state WHERE formula_id IN ({placeholders})", ids
+        ).fetchall()
+        rt_by_fid = {r["formula_id"]: r for r in rt_rows}
+
+        type_rows = conn.execute("SELECT type_id, name FROM sys_formula_type").fetchall()
+        type_names = {r["type_id"]: r["name"] for r in type_rows}
+
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            fid = r["id"]
+            rt = rt_by_fid.get(fid)
+            runtime_info = (
+                {
+                    "status": "disabled" if not r["enabled"] else rt["status"],
+                    "last_run_at": rt["last_run_at"],
+                    "last_epoch_ms": rt["last_epoch_ms"],
+                    "duration_ms": rt["duration_ms"],
+                    "prev_output": rt["prev_output"],
+                    "output_value": rt["output_value"],
+                    "write_back": bool(rt["write_back"]),
+                    "operand_snapshot": json.loads(rt["operand_snapshot_json"] or "[]"),
+                    "error_message": rt["error_message"],
+                    "run_count": rt["run_count"],
+                    "error_count": rt["error_count"],
+                }
+                if rt is not None
+                else {
+                    "status": "disabled" if not r["enabled"] else "idle",
+                    "last_run_at": None,
+                    "last_epoch_ms": None,
+                    "duration_ms": None,
+                    "prev_output": None,
+                    "output_value": None,
+                    "write_back": False,
+                    "operand_snapshot": [],
+                    "error_message": "",
+                    "run_count": 0,
+                    "error_count": 0,
+                }
+            )
+            result.append(
+                {
+                    "id": fid,
+                    "code": r["code"],
+                    "name": r["name"],
+                    "target_app": r["target_app"],
+                    "formula_type": r["formula_type"],
+                    "formula_type_name": type_names.get(r["formula_type"], f"未定义({r['formula_type']})"),
+                    "update_type": r["update_type"],
+                    "update_time": r["update_time"],
+                    "trigger_time": r["trigger_time"],
+                    "compute_order": r["compute_order"],
+                    "formula_string": r["formula_string"],
+                    "val_num": r["val_num"],
+                    "enabled": bool(r["enabled"]),
+                    "sync_qual_time": bool(r["sync_qual_time"]),
+                    "description": r["description"],
+                    "operands": ops_by_fid.get(fid, []),
+                    "runtime": runtime_info,
+                    "created_at": r["created_at"],
+                    "updated_at": r["updated_at"],
+                }
+            )
+        return result
+
+    # -------------------- 公式定义 CRUD --------------------
+
+    def list_formulas(
+        self,
+        *,
+        formula_type: int | None = None,
+        target_app: str | None = None,
+        enabled: bool | None = None,
+        search: str = "",
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if formula_type is not None:
+            clauses.append("formula_type = ?")
+            params.append(int(formula_type))
+        if target_app:
+            clauses.append("target_app = ?")
+            params.append(target_app.strip())
+        if enabled is not None:
+            clauses.append("enabled = ?")
+            params.append(1 if enabled else 0)
+        kw = (search or "").strip()
+        if kw:
+            clauses.append("(code LIKE ? OR name LIKE ? OR formula_string LIKE ? OR target_app LIKE ?)")
+            like = f"%{kw}%"
+            params.extend([like, like, like, like])
+
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                f"SELECT * FROM sys_formula_define{where_sql} ORDER BY compute_order ASC, id ASC",
+                params,
+            ).fetchall()
+            return self._hydrate_formula_rows(conn, rows)
+        finally:
+            conn.close()
+
+    def get_formula(self, formula_id: int) -> dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM sys_formula_define WHERE id = ?", (formula_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            return self._hydrate_formula_rows(conn, [row])[0]
+        finally:
+            conn.close()
+
+    def get_formula_by_code(self, code: str) -> dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM sys_formula_define WHERE code = ?", (code.strip(),)
+            ).fetchone()
+            if row is None:
+                return None
+            return self._hydrate_formula_rows(conn, [row])[0]
+        finally:
+            conn.close()
+
+    def create_formula(self, payload: dict[str, Any]) -> dict[str, Any]:
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            code = str(payload.get("code") or "").strip()
+            if not code:
+                next_seq = (
+                    conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sys_formula_define").fetchone()[0]
+                )
+                code = f"FORMULA_{next_seq:04d}"
+            name = str(payload.get("name") or "新建公式").strip() or "新建公式"
+            target_app = str(payload.get("target_app") or "scada").strip() or "scada"
+            formula_type = int(payload.get("formula_type") or 1)
+            update_type = int(payload.get("update_type", 1))
+            update_time = max(1, int(payload.get("update_time", 5)))
+            trigger_time = max(0, int(payload.get("trigger_time", 0)))
+            compute_order = int(payload.get("compute_order", 100))
+            formula_string = str(payload.get("formula_string") or "y = x1").strip()
+            enabled = 1 if payload.get("enabled", True) else 0
+            sync_qual_time = 1 if payload.get("sync_qual_time", True) else 0
+            description = str(payload.get("description") or "").strip()
+
+            operands = self._normalize_operands(
+                payload.get("operands") or [], payload.get("val_num")
+            )
+            val_num = len(operands)
+
+            with conn:
+                t_exists = conn.execute(
+                    "SELECT 1 FROM sys_formula_type WHERE type_id = ?", (formula_type,)
+                ).fetchone()
+                if t_exists is None:
+                    first_type = conn.execute(
+                        "SELECT type_id FROM sys_formula_type ORDER BY sort_order, type_id LIMIT 1"
+                    ).fetchone()
+                    if first_type is None:
+                        raise ValueError("尚无可用的公式分类，请先创建分类")
+                    formula_type = first_type[0]
+
+                cur = conn.execute(
+                    """
+                    INSERT INTO sys_formula_define(
+                        code, name, target_app, formula_type, update_type, update_time,
+                        trigger_time, compute_order, formula_string, val_num, enabled,
+                        sync_qual_time, operands_json, description, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        code,
+                        name,
+                        target_app,
+                        formula_type,
+                        update_type,
+                        update_time,
+                        trigger_time,
+                        compute_order,
+                        formula_string,
+                        val_num,
+                        enabled,
+                        sync_qual_time,
+                        json.dumps(operands, ensure_ascii=False),
+                        description,
+                        now,
+                        now,
+                    ),
+                )
+                fid = int(cur.lastrowid)
+                self._replace_operands_tx(conn, fid, operands)
+            created = self.get_formula(fid)
+            assert created is not None
+            return created
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"公式英文标识 code 已存在或变量名冲突: {payload.get('code')}") from exc
+        finally:
+            conn.close()
+
+    def _replace_operands_tx(
+        self, conn: sqlite3.Connection, formula_id: int, operands: list[dict[str, Any]]
+    ) -> None:
+        conn.execute("DELETE FROM sys_formula_operand WHERE formula_id = ?", (formula_id,))
+        conn.executemany(
+            """
+            INSERT INTO sys_formula_operand(
+                formula_id, slot_index, var_name, role, db_path, table_name,
+                pk_json, column_name, display_name, default_value
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    formula_id,
+                    op["slot_index"],
+                    op["var_name"],
+                    op["role"],
+                    op["db_path"],
+                    op["table_name"],
+                    json.dumps(op["pk"], ensure_ascii=False),
+                    op["column_name"],
+                    op["display_name"],
+                    op["default_value"],
+                )
+                for op in operands
+            ],
+        )
+
+    def update_formula(self, formula_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        existing = self.get_formula(formula_id)
+        if existing is None:
+            raise KeyError(f"公式不存在: {formula_id}")
+
+        code = str(payload.get("code", existing["code"])).strip()
+        if not code:
+            raise ValueError("英文标识 code 不能为空")
+        name = str(payload.get("name", existing["name"])).strip()
+        if not name:
+            raise ValueError("公式名称不能为空")
+        target_app = str(payload.get("target_app", existing["target_app"])).strip() or "scada"
+        formula_type = int(payload.get("formula_type", existing["formula_type"]))
+        update_type = int(payload.get("update_type", existing["update_type"]))
+        update_time = max(1, int(payload.get("update_time", existing["update_time"])))
+        trigger_time = max(0, int(payload.get("trigger_time", existing["trigger_time"])))
+        compute_order = int(payload.get("compute_order", existing["compute_order"]))
+        formula_string = str(payload.get("formula_string", existing["formula_string"])).strip()
+        enabled = 1 if payload.get("enabled", existing["enabled"]) else 0
+        sync_qual_time = 1 if payload.get("sync_qual_time", existing["sync_qual_time"]) else 0
+        description = str(payload.get("description", existing["description"])).strip()
+
+        raw_operands = payload["operands"] if "operands" in payload else existing["operands"]
+        operands = self._normalize_operands(raw_operands, payload.get("val_num"))
+        val_num = len(operands)
+
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE sys_formula_define
+                    SET code=?, name=?, target_app=?, formula_type=?, update_type=?,
+                        update_time=?, trigger_time=?, compute_order=?, formula_string=?,
+                        val_num=?, enabled=?, sync_qual_time=?, operands_json=?,
+                        description=?, updated_at=?
+                    WHERE id=?
+                    """,
+                    (
+                        code,
+                        name,
+                        target_app,
+                        formula_type,
+                        update_type,
+                        update_time,
+                        trigger_time,
+                        compute_order,
+                        formula_string,
+                        val_num,
+                        enabled,
+                        sync_qual_time,
+                        json.dumps(operands, ensure_ascii=False),
+                        description,
+                        now,
+                        formula_id,
+                    ),
+                )
+                self._replace_operands_tx(conn, formula_id, operands)
+            updated = self.get_formula(formula_id)
+            assert updated is not None
+            return updated
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"公式英文标识 code 冲突或分类无效: {code}") from exc
+        finally:
+            conn.close()
+
+    def copy_formula(self, formula_id: int) -> dict[str, Any]:
+        src = self.get_formula(formula_id)
+        if src is None:
+            raise KeyError(f"公式不存在: {formula_id}")
+        base_code = f"{src['code']}_copy"
+        code = base_code
+        suffix = 2
+        while self.get_formula_by_code(code) is not None:
+            code = f"{base_code}{suffix}"
+            suffix += 1
+        return self.create_formula(
+            {
+                "code": code,
+                "name": f"{src['name']} (副本)",
+                "target_app": src["target_app"],
+                "formula_type": src["formula_type"],
+                "update_type": src["update_type"],
+                "update_time": src["update_time"],
+                "trigger_time": src["trigger_time"],
+                "compute_order": src["compute_order"] + 1,
+                "formula_string": src["formula_string"],
+                "val_num": src["val_num"],
+                "enabled": False,
+                "sync_qual_time": src["sync_qual_time"],
+                "description": src["description"],
+                "operands": src["operands"],
+            }
+        )
+
+    def delete_formula(self, formula_id: int) -> None:
+        conn = self._connect()
+        try:
+            with conn:
+                cur = conn.execute("DELETE FROM sys_formula_define WHERE id = ?", (formula_id,))
+                if cur.rowcount == 0:
+                    raise KeyError(f"公式不存在: {formula_id}")
+        finally:
+            conn.close()
+        self.bump_revision()
+
+    def batch_set_enabled(self, formula_ids: list[int], enabled: bool) -> int:
+        if not formula_ids:
+            return 0
+        now = _now_iso()
+        placeholders = ",".join("?" for _ in formula_ids)
+        conn = self._connect()
+        try:
+            with conn:
+                cur = conn.execute(
+                    f"UPDATE sys_formula_define SET enabled = ?, updated_at = ? WHERE id IN ({placeholders})",
+                    [1 if enabled else 0, now, *formula_ids],
+                )
+                count = cur.rowcount
+        finally:
+            conn.close()
+        if count > 0:
+            self.bump_revision()
+        return count
+
+    def export_bundle(self) -> dict[str, Any]:
+        return {
+            "version": 2,
+            "exported_at": _now_iso(),
+            "types": [
+                {
+                    "type_id": t["type_id"],
+                    "name": t["name"],
+                    "sort_order": t["sort_order"],
+                    "remark": t["remark"],
+                }
+                for t in self.list_types()
+            ],
+            "formulas": [
+                {
+                    "code": f["code"],
+                    "name": f["name"],
+                    "target_app": f["target_app"],
+                    "formula_type": f["formula_type"],
+                    "update_type": f["update_type"],
+                    "update_time": f["update_time"],
+                    "trigger_time": f["trigger_time"],
+                    "compute_order": f["compute_order"],
+                    "formula_string": f["formula_string"],
+                    "val_num": f["val_num"],
+                    "enabled": f["enabled"],
+                    "sync_qual_time": f["sync_qual_time"],
+                    "description": f["description"],
+                    "operands": f["operands"],
+                }
+                for f in self.list_formulas()
+            ],
+        }
+
+    def import_bundle(self, bundle: dict[str, Any], *, overwrite: bool = False) -> dict[str, int]:
+        types_added = 0
+        created = 0
+        updated = 0
+        skipped = 0
+
+        existing_types = {t["name"]: t["type_id"] for t in self.list_types()}
+        type_id_remap: dict[int, int] = {}
+        for item in bundle.get("types") or []:
+            tname = str(item.get("name") or "").strip()
+            old_tid = int(item.get("type_id") or 0)
+            if not tname:
+                continue
+            if tname in existing_types:
+                type_id_remap[old_tid] = existing_types[tname]
+            else:
+                new_t = self.create_type(
+                    tname,
+                    sort_order=item.get("sort_order"),
+                    remark=str(item.get("remark") or ""),
+                )
+                existing_types[tname] = new_t["type_id"]
+                type_id_remap[old_tid] = new_t["type_id"]
+                types_added += 1
+
+        for f in bundle.get("formulas") or []:
+            payload = dict(f)
+            orig_tid = int(payload.get("formula_type") or 1)
+            if orig_tid in type_id_remap:
+                payload["formula_type"] = type_id_remap[orig_tid]
+            code = str(payload.get("code") or "").strip()
+            existing = self.get_formula_by_code(code) if code else None
+            if existing is not None:
+                if overwrite:
+                    self.update_formula(existing["id"], payload)
+                    updated += 1
+                else:
+                    skipped += 1
+            else:
+                self.create_formula(payload)
+                created += 1
+
+        return {
+            "types_added": types_added,
+            "created": created,
+            "updated": updated,
+            "skipped": skipped,
+        }
+
+    # -------------------- 运行态与监视历史 --------------------
+
+    @staticmethod
+    def _compact_snapshot_for_history(
+        operand_snapshot: list[dict[str, Any]], max_items: int = 64
+    ) -> str:
+        """为历史表生成紧凑快照 JSON，防止大向量（千行级）导致历史表写放大。"""
+        compact: list[dict[str, Any]] = []
+        for s in operand_snapshot:
+            vb = s.get("values_before") or []
+            va = s.get("values_after") or []
+            row_labels = s.get("row_labels") or []
+            compact.append(
+                {
+                    "slot_index": s.get("slot_index"),
+                    "var_name": s.get("var_name"),
+                    "role": s.get("role"),
+                    "count": s.get("count", len(va) or len(vb)),
+                    "value_before": s.get("value_before"),
+                    "value_after": s.get("value_after"),
+                    "values_before": vb[:max_items],
+                    "values_after": va[:max_items],
+                    "row_labels": row_labels[:max_items],
+                    "changed": bool(s.get("changed", False)),
+                    "written": bool(s.get("written", False)),
+                    "updated_rows": int(s.get("updated_rows", 0) or 0),
+                    "unchanged_rows": int(s.get("unchanged_rows", 0) or 0),
+                    "ok": bool(s.get("ok", True)),
+                    "error": s.get("error", ""),
+                }
+            )
+        return json.dumps(compact, ensure_ascii=False)
+
+    def record_calc_results_batch(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        skip_redundant_noop_history: bool = False,
+    ) -> None:
+        """在单个 SQLite 事务内批量落库运行态与历史记录，大幅降低周期调度 I/O 写盘次数。"""
+        if not records:
+            return
+        conn = self._connect()
+        try:
+            with conn:
+                fids_to_prune: set[int] = set()
+                for rec in records:
+                    fid = int(rec["formula_id"])
+                    status = str(rec["status"])
+                    run_at = str(rec["run_at"])
+                    epoch_ms = int(rec["epoch_ms"])
+                    duration_ms = round(float(rec["duration_ms"]), 3)
+                    prev_output = rec.get("prev_output")
+                    output_value = rec.get("output_value")
+                    write_back = bool(rec.get("write_back", False))
+                    error_message = str(rec.get("error_message") or "")
+                    operand_snapshot = list(rec.get("operand_snapshot") or [])
+                    is_err = 1 if status == "error" else 0
+
+                    # 运行态快照限制单向量保存上限（前 256 行）兼顾向量对照检视与高性能
+                    rt_compact: list[dict[str, Any]] = []
+                    for s in operand_snapshot:
+                        item = dict(s)
+                        for k in ("values_before", "values_after", "row_labels", "pks"):
+                            seq = item.get(k)
+                            if isinstance(seq, list) and len(seq) > 256:
+                                item[k] = seq[:256]
+                        rt_compact.append(item)
+                    rt_snap_json = json.dumps(rt_compact, ensure_ascii=False)
+
+                    prev_state = None
+                    if skip_redundant_noop_history and not write_back and not is_err:
+                        prev_state = conn.execute(
+                            "SELECT status, output_value, run_count FROM formula_runtime_state WHERE formula_id = ?",
+                            (fid,),
+                        ).fetchone()
+
+                    conn.execute(
+                        """
+                        INSERT INTO formula_runtime_state(
+                            formula_id, status, last_run_at, last_epoch_ms, duration_ms,
+                            prev_output, output_value, write_back, operand_snapshot_json,
+                            error_message, run_count, error_count
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                        ON CONFLICT(formula_id) DO UPDATE SET
+                            status = excluded.status,
+                            last_run_at = excluded.last_run_at,
+                            last_epoch_ms = excluded.last_epoch_ms,
+                            duration_ms = excluded.duration_ms,
+                            prev_output = excluded.prev_output,
+                            output_value = excluded.output_value,
+                            write_back = excluded.write_back,
+                            operand_snapshot_json = excluded.operand_snapshot_json,
+                            error_message = excluded.error_message,
+                            run_count = formula_runtime_state.run_count + 1,
+                            error_count = formula_runtime_state.error_count + excluded.error_count
+                        """,
+                        (
+                            fid,
+                            status,
+                            run_at,
+                            epoch_ms,
+                            duration_ms,
+                            prev_output,
+                            output_value,
+                            1 if write_back else 0,
+                            rt_snap_json,
+                            error_message,
+                            is_err,
+                        ),
+                    )
+
+                    # 可选历史降噪：连续相同无变化状态时跳过冗余历史行
+                    if (
+                        skip_redundant_noop_history
+                        and prev_state is not None
+                        and prev_state["status"] == status
+                        and prev_state["output_value"] == output_value
+                        and int(prev_state["run_count"] or 0) % 10 != 0
+                    ):
+                        continue
+
+                    hist_snap_json = self._compact_snapshot_for_history(operand_snapshot, max_items=64)
+                    conn.execute(
+                        """
+                        INSERT INTO formula_calc_history(
+                            formula_id, run_at, epoch_ms, status, prev_output,
+                            output_value, duration_ms, write_back, error_message, operand_snapshot_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            fid,
+                            run_at,
+                            epoch_ms,
+                            status,
+                            prev_output,
+                            output_value,
+                            duration_ms,
+                            1 if write_back else 0,
+                            error_message,
+                            hist_snap_json,
+                        ),
+                    )
+                    rc_row = conn.execute(
+                        "SELECT run_count FROM formula_runtime_state WHERE formula_id = ?", (fid,)
+                    ).fetchone()
+                    if rc_row is not None and int(rc_row["run_count"] or 0) % 50 == 0:
+                        fids_to_prune.add(fid)
+
+                for fid in fids_to_prune:
+                    conn.execute(
+                        """
+                        DELETE FROM formula_calc_history
+                        WHERE formula_id = ?
+                          AND history_id NOT IN (
+                              SELECT history_id FROM formula_calc_history
+                              WHERE formula_id = ?
+                              ORDER BY history_id DESC
+                              LIMIT ?
+                          )
+                        """,
+                        (fid, fid, self.history_limit_per_formula),
+                    )
+        finally:
+            conn.close()
+        self.bump_revision()
+
+    def record_calc_result(
+        self,
+        *,
+        formula_id: int,
+        status: str,
+        run_at: str,
+        epoch_ms: int,
+        duration_ms: float,
+        prev_output: float | None,
+        output_value: float | None,
+        write_back: bool,
+        operand_snapshot: list[dict[str, Any]],
+        error_message: str = "",
+    ) -> None:
+        self.record_calc_results_batch(
+            [
+                {
+                    "formula_id": formula_id,
+                    "status": status,
+                    "run_at": run_at,
+                    "epoch_ms": epoch_ms,
+                    "duration_ms": duration_ms,
+                    "prev_output": prev_output,
+                    "output_value": output_value,
+                    "write_back": write_back,
+                    "operand_snapshot": operand_snapshot,
+                    "error_message": error_message,
+                }
+            ]
+        )
+
+    def get_formula_history(self, formula_id: int, limit: int = 120) -> list[dict[str, Any]]:
+        limit = min(max(1, int(limit)), 1000)
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT history_id, formula_id, run_at, epoch_ms, status,
+                       prev_output, output_value, duration_ms, write_back,
+                       error_message, operand_snapshot_json
+                FROM formula_calc_history
+                WHERE formula_id = ?
+                ORDER BY history_id DESC
+                LIMIT ?
+                """,
+                (formula_id, limit),
+            ).fetchall()
+            return [
+                {
+                    "history_id": r["history_id"],
+                    "formula_id": r["formula_id"],
+                    "run_at": r["run_at"],
+                    "epoch_ms": r["epoch_ms"],
+                    "status": r["status"],
+                    "prev_output": r["prev_output"],
+                    "output_value": r["output_value"],
+                    "duration_ms": r["duration_ms"],
+                    "write_back": bool(r["write_back"]),
+                    "error_message": r["error_message"],
+                    "operand_snapshot": json.loads(r["operand_snapshot_json"] or "[]"),
+                }
+                for r in reversed(rows)
+            ]
+        finally:
+            conn.close()
+
+    def get_recent_logs(self, limit: int = 100, status: str = "") -> list[dict[str, Any]]:
+        limit = min(max(1, int(limit)), 500)
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("h.status = ?")
+            params.append(status)
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT h.history_id, h.formula_id, f.code, f.name, f.target_app,
+                       h.run_at, h.epoch_ms, h.status, h.prev_output, h.output_value,
+                       h.duration_ms, h.write_back, h.error_message
+                FROM formula_calc_history h
+                JOIN sys_formula_define f ON f.id = h.formula_id
+                {where_sql}
+                ORDER BY h.history_id DESC
+                LIMIT ?
+                """,
+                [*params, limit],
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def clear_history(self, formula_id: int | None = None) -> int:
+        conn = self._connect()
+        try:
+            with conn:
+                if formula_id is None:
+                    cur = conn.execute("DELETE FROM formula_calc_history")
+                else:
+                    cur = conn.execute(
+                        "DELETE FROM formula_calc_history WHERE formula_id = ?", (formula_id,)
+                    )
+                removed = cur.rowcount
+        finally:
+            conn.close()
+        self.bump_revision()
+        return removed
+
+    def list_target_apps(self) -> list[str]:
+        defaults = ["scada", "pas", "agc", "fes", "model", "simulator", "public"]
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT target_app FROM sys_formula_define WHERE target_app != '' ORDER BY target_app"
+            ).fetchall()
+            seen = list(defaults)
+            for r in rows:
+                val = r[0]
+                if val not in seen:
+                    seen.append(val)
+            return seen
+        finally:
+            conn.close()
