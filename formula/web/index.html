@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-11" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-12" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -71,9 +71,14 @@
       </div>
     </header>
 
-    <!-- 主体工作台骨架：深色侧边栏 + 8px 分割条 + 右侧内容区（与 SCADA workbench-shell 对齐） -->
+    <!-- 主体工作台骨架：主内容默认 100% 满屏，左栏为左边缘悬浮自动唤出抽屉 -->
     <div class="workbench-shell" id="workbenchShell">
-      <!-- 左侧深色导航栏：融合主视图切换与公式分类目录 -->
+      <!-- 左侧边缘悬浮触发热区 -->
+      <div class="sidebar-edge-trigger" id="sidebarEdgeTrigger" aria-hidden="true">
+        <span class="sidebar-edge-pill"></span>
+      </div>
+
+      <!-- 左侧深色悬浮导航栏：融合主视图切换与公式分类目录 -->
       <aside class="workbench-sidebar" id="workbenchSidebar">
         <div class="side-title" data-i18n="nav.workbench">工作台</div>
         <nav class="side-nav" role="tablist">
@@ -114,13 +119,7 @@
         <div id="typeTreeContainer" class="tree-body side-tree"></div>
       </aside>
 
-      <!-- 竖向分割条：深色侧边栏 <-> 主工作区 -->
-      <div class="splitter splitter-v" id="splitDefTree" data-splitter="defTree" role="separator" aria-orientation="vertical" data-i18n-title="splitter.dragHint">
-        <button type="button" class="splitter-toggle" data-splitter-toggle="defTree" data-i18n-title="splitter.togglePanel" aria-label="Toggle">‹</button>
-        <span class="splitter-label splitter-label-v" data-i18n="nav.workbench">工作台</span>
-      </div>
-
-      <!-- 右侧主内容区（SCADA workbench-content） -->
+      <!-- 主内容区（默认自动 100% 满屏） -->
       <main class="workbench-content workspace">
         <!-- 单行紧凑指标条 (与 SCADA scdfe_d stats-compact 一致) -->
         <section class="stats stats-compact kpi-strip" aria-label="Metrics">
@@ -800,7 +799,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261127-11"></script>
-  <script src="/static/app.js?v=20261127-11"></script>
+  <script src="/static/i18n.js?v=20261127-12"></script>
+  <script src="/static/app.js?v=20261127-12"></script>
 </body>
 </html>

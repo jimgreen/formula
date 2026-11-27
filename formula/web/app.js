@@ -3157,6 +3157,7 @@ function bindEvents() {
     if (childEl) {
       if (state.view !== "definitions") switchView("definitions");
       selectFormula(Number(childEl.dataset.treeFid), true);
+      closeHoverSidebar(true);
       return;
     }
     const allEl = e.target.closest("[data-type-all]");
@@ -3165,6 +3166,7 @@ function bindEvents() {
       if (state.view !== "definitions") switchView("definitions");
       renderTypeTree();
       renderFormulaList();
+      closeHoverSidebar(true);
       return;
     }
     const typeEl = e.target.closest("[data-type-id]");
@@ -3175,6 +3177,7 @@ function bindEvents() {
       if (state.view !== "definitions") switchView("definitions");
       renderTypeTree();
       renderFormulaList();
+      closeHoverSidebar(true);
     }
   });
 
@@ -3986,6 +3989,7 @@ function bindEvents() {
     } else if (e.key === "Escape") {
       if (state.picker.open) closePickerModal();
       closeConfirm();
+      closeHoverSidebar(true);
       $("#typeModal").classList.add("hidden");
       $("#vectorModal").classList.add("hidden");
       $("#whatIfModal").classList.add("hidden");
@@ -3994,26 +3998,124 @@ function bindEvents() {
   });
 }
 
+/* ---------------- 左侧悬浮抽屉自动唤出与收起控制器 ---------------- */
+
+let sidebarCloseTimer = null;
+let pointerInSidebar = false;
+
+function openHoverSidebar() {
+  if (sidebarCloseTimer) {
+    clearTimeout(sidebarCloseTimer);
+    sidebarCloseTimer = null;
+  }
+  const shell = $("#workbenchShell");
+  if (shell) shell.classList.add("sidebar-open");
+}
+
+function closeHoverSidebar(immediate = false) {
+  if (sidebarCloseTimer) {
+    clearTimeout(sidebarCloseTimer);
+    sidebarCloseTimer = null;
+  }
+  const doClose = () => {
+    const shell = $("#workbenchShell");
+    if (!shell) return;
+    const searchInput = $("#treeSearchInput");
+    if (!immediate && searchInput && document.activeElement === searchInput) {
+      return;
+    }
+    shell.classList.remove("sidebar-open");
+  };
+  if (immediate) {
+    doClose();
+  } else {
+    sidebarCloseTimer = setTimeout(doClose, 200);
+  }
+}
+
+function initHoverSidebar() {
+  const shell = $("#workbenchShell");
+  const trigger = $("#sidebarEdgeTrigger");
+  const sidebar = $("#workbenchSidebar");
+  const searchInput = $("#treeSearchInput");
+  if (!shell || !trigger || !sidebar) return;
+
+  trigger.addEventListener("mouseenter", () => {
+    pointerInSidebar = true;
+    openHoverSidebar();
+  });
+  trigger.addEventListener("click", () => {
+    openHoverSidebar();
+  });
+
+  sidebar.addEventListener("mouseenter", () => {
+    pointerInSidebar = true;
+    openHoverSidebar();
+  });
+
+  sidebar.addEventListener("mouseleave", (e) => {
+    pointerInSidebar = false;
+    // 鼠标仍贴在最左边缘热区时不收起
+    if (e.clientX <= 14 && e.clientY >= 56) return;
+    closeHoverSidebar(false);
+  });
+
+  // 兜底监听窗口左边界滑入与离开，确保快速划动鼠标也灵敏响应
+  document.addEventListener("mousemove", (e) => {
+    const isOpen = shell.classList.contains("sidebar-open");
+    if (!isOpen) {
+      if (e.clientX <= 14 && e.clientY >= 56) {
+        pointerInSidebar = true;
+        openHoverSidebar();
+      }
+      return;
+    }
+    const rect = sidebar.getBoundingClientRect();
+    const inside = e.clientX >= 0 && e.clientX <= rect.right + 6 && e.clientY >= 52;
+    if (inside) {
+      pointerInSidebar = true;
+      openHoverSidebar();
+    } else if (pointerInSidebar || !sidebarCloseTimer) {
+      pointerInSidebar = false;
+      closeHoverSidebar(false);
+    }
+  });
+
+  // 鼠标移出浏览器窗口左边界外时也自动收起
+  document.addEventListener("mouseleave", () => {
+    pointerInSidebar = false;
+    closeHoverSidebar(false);
+  });
+
+  // 搜索输入框失焦后若鼠标不在侧栏内则自动收起
+  if (searchInput) {
+    searchInput.addEventListener("blur", () => {
+      if (!pointerInSidebar) closeHoverSidebar(false);
+    });
+  }
+
+  // 点击主视图切换按钮后立刻收起悬浮左栏，呈现满屏目标画面
+  $$(".mode-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      pointerInSidebar = false;
+      closeHoverSidebar(true);
+    });
+  });
+
+  // 点击主工作区任意非侧栏区域时立即收起
+  document.addEventListener("pointerdown", (e) => {
+    if (!shell.classList.contains("sidebar-open")) return;
+    if (sidebar.contains(e.target) || trigger.contains(e.target)) return;
+    pointerInSidebar = false;
+    closeHoverSidebar(true);
+  });
+}
+
 /* ---------------- 可拖拽 + 一键隐藏/显示分割条控制器 ---------------- */
 
 const LAYOUT_STORAGE_KEY = "formula_layout_v1";
 
 const SPLITTER_SPECS = {
-  // SCADA 深色侧边栏 <-> 右侧主工作区（折叠左侧边栏）
-  defTree: {
-    container: "#workbenchShell",
-    bar: "#splitDefTree",
-    axis: "x",
-    cssVar: "--def-tree-w",
-    collapseSide: "prev", // prev=左侧/上方，next=右侧/下方
-    unit: "px",
-    defaultVal: 204,
-    min: 156,
-    maxRatio: 0.42,
-    snapHidePx: 64,
-    arrowOpen: "‹",
-    arrowClosed: "›",
-  },
   // 公式定义：上公式列表 <-> 下公式编辑器（折叠下方编辑器）
   defMain: {
     container: "#defMain",
@@ -4115,9 +4217,6 @@ function initSplitters() {
     }
     if (key === "monMain" || key === "monDetail") {
       requestAnimationFrame(drawTrendChart);
-    }
-    if (key === "defTree" && state.view === "dashboard") {
-      requestAnimationFrame(drawHeroFlowLines);
     }
   };
 
@@ -4222,6 +4321,7 @@ async function bootstrap() {
   $("#langSelect").value = I18N.lang;
   I18N.apply();
   startLiveClock();
+  initHoverSidebar();
   initSplitters();
   bindEvents();
 
