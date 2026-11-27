@@ -237,6 +237,8 @@ function closeConfirm() {
 /* ---------------- 主题与语言（完整同步 SCADA 14 套官方主题） ---------------- */
 
 const SCADA_THEMES = [
+  "celestial-aurora",
+  "ethereal-mist",
   "minimalist-light",
   "arctic-frost",
   "warm-paper",
@@ -254,6 +256,7 @@ const SCADA_THEMES = [
 ];
 
 const SCADA_DARK_THEMES = new Set([
+  "celestial-aurora",
   "precision-dark",
   "ocean-slate",
   "nord-dark",
@@ -265,10 +268,11 @@ const SCADA_DARK_THEMES = new Set([
 ]);
 
 function applyTheme(themeName) {
-  const chosen = SCADA_THEMES.includes(themeName) ? themeName : "minimalist-light";
+  const chosen = SCADA_THEMES.includes(themeName) ? themeName : "celestial-aurora";
   const scheme = SCADA_DARK_THEMES.has(chosen) ? "dark" : "light";
   document.documentElement.setAttribute("data-theme", chosen);
   document.documentElement.setAttribute("data-color-scheme", scheme);
+  localStorage.setItem("formula_theme_v2", chosen);
   localStorage.setItem("scada_ui_theme", chosen);
   localStorage.setItem("formula_theme", chosen);
   const sel = $("#themeSelect");
@@ -384,7 +388,7 @@ function renderDashboard(data) {
   $("#dashHudSub").textContent = `OK ${s.ok ?? 0} / ${s.enabled ?? 0} · ${fmtNum(s.avg_duration_ms ?? 0, 2)} ms`;
   const arc = $("#dashHudArc");
   if (arc) {
-    const circumference = 263.89;
+    const circumference = 257.61;
     const clamped = Math.max(0, Math.min(100, healthPct));
     arc.setAttribute("stroke-dashoffset", String((circumference * (1 - clamped / 100)).toFixed(2)));
   }
@@ -1764,9 +1768,9 @@ function renderOperandsTable() {
           <td class="col-val num" title="${escHtml(liveTip)}">${liveHtml}</td>
           <td class="col-act">
             <div class="row-inline-actions">
-              ${canSyncRename ? `<button type="button" class="mini-btn sync-rename-btn" data-sync-rename="${slot}" title="${escHtml(I18N.t("action.syncRename"))}">⇄</button>` : ""}
-              <button type="button" class="mini-btn" data-pick-slot="${slot}">${escHtml(I18N.t("action.pick"))}</button>
-              ${d.operands.length > 1 ? `<button type="button" class="mini-btn is-danger" data-del-slot="${slot}">✕</button>` : ""}
+              ${canSyncRename ? `<button type="button" class="mini-btn sync-rename-btn" data-sync-rename="${slot}" title="${escHtml(I18N.t("action.syncRename"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></button>` : ""}
+              <button type="button" class="mini-btn" data-pick-slot="${slot}" title="${escHtml(I18N.t("action.pick"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg></button>
+              ${d.operands.length > 1 ? `<button type="button" class="mini-btn is-danger" data-del-slot="${slot}" title="${escHtml(I18N.t("action.delete"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>` : ""}
             </div>
           </td>
         </tr>
@@ -2405,8 +2409,8 @@ function renderMonitorTable() {
           <td class="col-time num">${fmtTimeShort(rt.last_run_at)}</td>
           <td class="col-act">
             <div class="row-inline-actions">
-              <button type="button" class="mini-btn" data-mon-calc="${f.id}">▶</button>
-              <button type="button" class="mini-btn" data-mon-edit="${f.id}">✎</button>
+              <button type="button" class="mini-btn" data-mon-calc="${f.id}" title="${escHtml(I18N.t("action.calcWrite"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+              <button type="button" class="mini-btn" data-mon-edit="${f.id}" title="${escHtml(I18N.t("action.edit"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
             </div>
           </td>
         </tr>
@@ -4474,6 +4478,7 @@ function applySidebarModeUi() {
   const shell = $("#workbenchShell");
   const modeBtn = $("#btnSidebarMode");
   const modeLabel = $("#sidebarModeLabel");
+  const modeIcon = $("#sidebarModeIcon");
   if (!shell) return;
 
   const isDocked = sidebarMode === "docked";
@@ -4485,6 +4490,11 @@ function applySidebarModeUi() {
   if (modeBtn) modeBtn.classList.toggle("is-docked", isDocked);
   if (modeLabel) {
     modeLabel.textContent = I18N.t(isDocked ? "sidebar.docked" : "sidebar.overlay");
+  }
+  if (modeIcon) {
+    modeIcon.innerHTML = isDocked
+      ? `<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>`
+      : `<rect x="3" y="4" width="10" height="16" rx="2"/><path d="M16 7h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-4"/>`;
   }
 }
 
@@ -4891,9 +4901,8 @@ function initSplitters() {
 
 async function bootstrap() {
   const savedTheme =
-    localStorage.getItem("scada_ui_theme") ||
-    localStorage.getItem("formula_theme") ||
-    "minimalist-light";
+    localStorage.getItem("formula_theme_v2") ||
+    "celestial-aurora";
   applyTheme(savedTheme);
   $("#langSelect").value = I18N.lang;
   I18N.apply();

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="minimalist-light" data-color-scheme="light">
+<html lang="zh-CN" data-theme="celestial-aurora" data-color-scheme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-15" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-17" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -46,6 +46,8 @@
 
         <div class="ui-global-controls">
           <select id="themeSelect" class="ui-theme-select" aria-label="Theme">
+            <option value="celestial-aurora" data-i18n="theme.celestialAurora">星穹仙岚 · 暗</option>
+            <option value="ethereal-mist" data-i18n="theme.etherealMist">云端仙境 · 浅</option>
             <option value="minimalist-light" data-i18n="theme.minimalistLight">极简明亮</option>
             <option value="arctic-frost" data-i18n="theme.arcticFrost">极地冰蓝</option>
             <option value="warm-paper" data-i18n="theme.warmPaper">护眼暖纸</option>
@@ -226,28 +228,44 @@
               </div>
             </div>
 
-            <!-- 中央全息数据流主舞台（左：SQLite 源库 | 中：八角旋转雷达计算引擎 HUD | 右：目标应用回写） -->
+            <!-- 中央全息数据流主舞台（左：SQLite 源库 | 中：流光琉璃计算引擎 HUD | 右：目标应用回写） -->
             <div class="hero-stage" id="heroStage">
+              <div class="aurora-mist" aria-hidden="true"></div>
               <svg class="hero-flow-svg" id="heroFlowSvg" aria-hidden="true">
                 <defs>
                   <filter id="heroFlowGlow" x="-30%" y="-30%" width="160%" height="160%">
-                    <feGaussianBlur stdDeviation="2.8" result="blur" />
+                    <feGaussianBlur stdDeviation="3.2" result="blur" />
                     <feMerge>
                       <feMergeNode in="blur" />
                       <feMergeNode in="SourceGraphic" />
                     </feMerge>
                   </filter>
+                  <linearGradient id="flowGradIn" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop class="flow-stop-in-a" offset="0%" />
+                    <stop class="flow-stop-in-b" offset="100%" />
+                  </linearGradient>
+                  <linearGradient id="flowGradOut" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop class="flow-stop-out-a" offset="0%" />
+                    <stop class="flow-stop-out-b" offset="100%" />
+                  </linearGradient>
                 </defs>
                 <g id="heroFlowTracks"></g>
                 <g id="heroFlowPaths"></g>
               </svg>
 
-              <!-- 舞台顶部环境微标 -->
+              <!-- 舞台顶部环境微标（纯图标 + 数字，悬停提示释义） -->
               <div class="hero-env-badges">
-                <span class="env-chip"><span data-i18n="dash.envDbs">SQLite 库</span> <strong id="dashEnvDbs">0</strong></span>
-                <span class="env-chip"><span data-i18n="dash.envEdges">依赖边</span> <strong id="dashEnvEdges">0</strong></span>
-                <button type="button" class="env-chip env-chip-btn" id="dashEnvAlertBtn">
-                  <span data-i18n="dash.envAlerts">告警</span> <strong id="dashEnvAlerts">0</strong>
+                <span class="env-chip" data-i18n-title="dash.envDbs">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
+                  <strong id="dashEnvDbs">0</strong>
+                </span>
+                <span class="env-chip" data-i18n-title="dash.envEdges">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l3 8.2M16 7.5l-3 8.2"/></svg>
+                  <strong id="dashEnvEdges">0</strong>
+                </span>
+                <button type="button" class="env-chip env-chip-btn" id="dashEnvAlertBtn" data-i18n-title="dash.envAlerts">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                  <strong id="dashEnvAlerts">0</strong>
                 </button>
               </div>
 
@@ -257,7 +275,7 @@
                 <div class="hero-node-list" id="dashSourceNodes"></div>
               </div>
 
-              <!-- 中央：八角切角全息计算引擎焦点 HUD -->
+              <!-- 中央：流光琉璃全息计算引擎焦点 HUD -->
               <div class="hero-center-hud" id="heroCenterHud">
                 <div class="hud-frame">
                   <svg class="engine-ring" viewBox="0 0 120 120" aria-hidden="true">
@@ -267,19 +285,27 @@
                         <stop class="hud-grad-end" offset="100%" />
                       </linearGradient>
                     </defs>
-                    <circle class="hud-radar-ring" cx="60" cy="60" r="54" fill="none" stroke-width="1.4" stroke-dasharray="10 6 2 6" />
-                    <circle class="hud-ring-track" cx="60" cy="60" r="42" fill="none" stroke-width="7" />
-                    <circle id="dashHudArc" class="hud-ring-arc" cx="60" cy="60" r="42" fill="none" stroke="url(#hudArcGrad)" stroke-width="7" stroke-linecap="round" transform="rotate(-90 60 60)" stroke-dasharray="263.89" stroke-dashoffset="0" />
-                    <text x="60" y="64" text-anchor="middle" class="hud-ring-sym">∑</text>
+                    <circle class="hud-radar-ring" cx="60" cy="60" r="54" fill="none" stroke-width="1.2" stroke-dasharray="14 8 3 8" />
+                    <circle class="hud-radar-inner" cx="60" cy="60" r="49" fill="none" stroke-width="0.9" stroke-dasharray="4 6" />
+                    <circle class="hud-ring-track" cx="60" cy="60" r="41" fill="none" stroke-width="6.5" />
+                    <circle id="dashHudArc" class="hud-ring-arc" cx="60" cy="60" r="41" fill="none" stroke="url(#hudArcGrad)" stroke-width="6.5" stroke-linecap="round" transform="rotate(-90 60 60)" stroke-dasharray="257.61" stroke-dashoffset="0" />
+                    <text x="60" y="65" text-anchor="middle" class="hud-ring-sym">∑</text>
                   </svg>
                   <div class="hud-readout">
                     <div class="hud-title" data-i18n="dash.hudTitle">计算引擎健康度</div>
                     <div class="hud-pct"><strong id="dashHudPct">100</strong><span>%</span></div>
                     <div class="hud-sub" id="dashHudSub">OK 0 / 0 · 0.00 ms</div>
                     <div class="hud-actions">
-                      <button type="button" id="btnDashCalcAll" class="btn btn-xs btn-primary" data-i18n="action.calcAll">全量计算</button>
-                      <button type="button" id="btnDashMonitor" class="btn btn-xs" data-i18n="nav.monitor">实时监视</button>
-                      <button type="button" id="btnDashDefine" class="btn btn-xs" data-i18n="nav.definitions">公式定义</button>
+                      <button type="button" id="btnDashCalcAll" class="btn btn-xs btn-primary" data-i18n-title="action.calcAllTitle">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                        <span data-i18n="action.calcAll">全量计算</span>
+                      </button>
+                      <button type="button" id="btnDashMonitor" class="btn btn-xs btn-icon-only" data-i18n-title="nav.monitor" aria-label="Monitor">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                      </button>
+                      <button type="button" id="btnDashDefine" class="btn btn-xs btn-icon-only" data-i18n-title="nav.definitions" aria-label="Definitions">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -301,8 +327,13 @@
 
               <div class="hero-live-feed">
                 <div class="feed-head">
-                  <span class="feed-title" data-i18n="dash.liveFeed">实时计算动态</span>
-                  <button type="button" id="btnDashMoreLogs" class="mini-btn" data-i18n="nav.monitor">实时监视</button>
+                  <span class="feed-title">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                    <span data-i18n="dash.liveFeed">实时计算动态</span>
+                  </span>
+                  <button type="button" id="btnDashMoreLogs" class="icon-btn" data-i18n-title="nav.monitor" aria-label="Monitor">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>
+                  </button>
                 </div>
                 <div class="feed-list" id="dashLiveFeed"></div>
               </div>
@@ -326,16 +357,28 @@
                   <input type="search" id="defSearchInput" class="input-compact input-search" data-i18n-placeholder="def.searchPlaceholder" placeholder="编码 / 名称 / 表达式..." />
                 </div>
                 <div class="toolbar-group">
-                  <button type="button" id="btnAddFormula" class="btn btn-compact btn-primary">
+                  <button type="button" id="btnAddFormula" class="btn btn-compact btn-primary" data-i18n-title="action.newFormula">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     <span data-i18n="action.newFormula">新建公式</span>
                   </button>
-                  <button type="button" id="btnCopyFormula" class="btn btn-compact" data-i18n="action.copy">复制</button>
-                  <button type="button" id="btnBatchEnable" class="btn btn-compact" data-i18n="action.batchEnable">批量启用</button>
-                  <button type="button" id="btnBatchDisable" class="btn btn-compact" data-i18n="action.batchDisable">批量禁用</button>
-                  <button type="button" id="btnDeleteFormula" class="btn btn-compact btn-danger-ghost" data-i18n="action.delete">删除</button>
-                  <button type="button" id="btnExportJson" class="btn btn-compact" data-i18n="action.export">导出</button>
-                  <button type="button" id="btnImportJson" class="btn btn-compact" data-i18n="action.import">导入</button>
+                  <button type="button" id="btnCopyFormula" class="btn btn-compact btn-icon-only" data-i18n-title="action.copy" aria-label="Copy">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  </button>
+                  <button type="button" id="btnBatchEnable" class="btn btn-compact btn-icon-only" data-i18n-title="action.batchEnable" aria-label="Enable">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                  </button>
+                  <button type="button" id="btnBatchDisable" class="btn btn-compact btn-icon-only" data-i18n-title="action.batchDisable" aria-label="Disable">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </button>
+                  <button type="button" id="btnDeleteFormula" class="btn btn-compact btn-icon-only btn-danger-ghost" data-i18n-title="action.delete" aria-label="Delete">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                  </button>
+                  <button type="button" id="btnExportJson" class="btn btn-compact btn-icon-only" data-i18n-title="action.export" aria-label="Export">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  </button>
+                  <button type="button" id="btnImportJson" class="btn btn-compact btn-icon-only" data-i18n-title="action.import" aria-label="Import">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  </button>
                   <input type="file" id="importFileInput" accept=".json" hidden />
                 </div>
               </div>
@@ -379,15 +422,26 @@
                   <span id="editorCheckBadge" class="badge hidden"></span>
                 </div>
                 <div class="editor-head-right">
-                  <label class="inline-check">
+                  <label class="inline-check" data-i18n-title="editor.syncQualTime">
                     <input type="checkbox" id="chkSyncQualTime" checked />
-                    <span data-i18n="editor.syncQualTime">联动更新 _qual / _time</span>
+                    <span class="mono">_qual/_time</span>
                   </label>
-                  <button type="button" id="btnCheckFormula" class="btn btn-compact" data-i18n="action.check">校核</button>
-                  <button type="button" id="btnPreviewFormula" class="btn btn-compact" data-i18n="action.preview">试算</button>
-                  <button type="button" id="btnWhatIfPreview" class="btn btn-compact" data-i18n="action.whatIf">模拟</button>
-                  <button type="button" id="btnCalcSelected" class="btn btn-compact" data-i18n="action.calcWrite">驱动写回</button>
-                  <button type="button" id="btnSaveFormula" class="btn btn-compact btn-primary" data-i18n="action.save">保存</button>
+                  <button type="button" id="btnCheckFormula" class="btn btn-compact btn-icon-only" data-i18n-title="action.check" aria-label="Validate">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                  </button>
+                  <button type="button" id="btnPreviewFormula" class="btn btn-compact btn-icon-only" data-i18n-title="action.preview" aria-label="Preview">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  </button>
+                  <button type="button" id="btnWhatIfPreview" class="btn btn-compact btn-icon-only" data-i18n-title="action.whatIf" aria-label="What-If">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+                  </button>
+                  <button type="button" id="btnCalcSelected" class="btn btn-compact btn-icon-only" data-i18n-title="action.calcWrite" aria-label="Run and Write">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  </button>
+                  <button type="button" id="btnSaveFormula" class="btn btn-compact btn-primary" data-i18n-title="action.save">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    <span data-i18n="action.save">保存</span>
+                  </button>
                 </div>
               </div>
 
@@ -419,9 +473,15 @@
                   <div class="subbar">
                     <span class="subbar-title" data-i18n="editor.operandsTitle">变量绑定</span>
                     <div class="subbar-actions">
-                      <button type="button" id="btnExtractVars" class="btn btn-xs" data-i18n="action.extractVars">提取变量</button>
-                      <button type="button" id="btnCloneOperand" class="btn btn-xs" data-i18n="action.cloneRow">复用行</button>
-                      <button type="button" id="btnAddOperand" class="btn btn-xs">+ <span data-i18n="action.addOperand">添加变量</span></button>
+                      <button type="button" id="btnExtractVars" class="btn btn-xs btn-icon-only" data-i18n-title="action.extractVars" aria-label="Extract vars">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/></svg>
+                      </button>
+                      <button type="button" id="btnCloneOperand" class="btn btn-xs btn-icon-only" data-i18n-title="action.cloneRow" aria-label="Clone row">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      </button>
+                      <button type="button" id="btnAddOperand" class="btn btn-xs btn-icon-only" data-i18n-title="action.addOperand" aria-label="Add variable">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                      </button>
                     </div>
                   </div>
                   <div class="table-wrap">
@@ -476,8 +536,12 @@
                     <option value="10000">10 s</option>
                     <option value="0" data-i18n="monitor.manual">手动</option>
                   </select>
-                  <button type="button" id="btnMonRefresh" class="btn btn-compact" data-i18n="action.refresh">刷新</button>
-                  <button type="button" id="btnClearHistory" class="btn btn-compact btn-danger-ghost" data-i18n="action.clearHistory">清空历史</button>
+                  <button type="button" id="btnMonRefresh" class="btn btn-compact btn-icon-only" data-i18n-title="action.refresh" aria-label="Refresh">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  </button>
+                  <button type="button" id="btnClearHistory" class="btn btn-compact btn-icon-only btn-danger-ghost" data-i18n-title="action.clearHistory" aria-label="Clear history">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+                  </button>
                 </div>
               </div>
 
@@ -518,9 +582,15 @@
                   <span class="badge hidden" id="monDetailStatus"></span>
                 </div>
                 <div class="panel-actions">
-                  <button type="button" id="btnMonPreview" class="btn btn-xs" data-i18n="action.preview">试算</button>
-                  <button type="button" id="btnMonCalc" class="btn btn-xs btn-primary" data-i18n="action.calcWrite">驱动写回</button>
-                  <button type="button" id="btnMonLocateDef" class="btn btn-xs" data-i18n="action.edit">编辑</button>
+                  <button type="button" id="btnMonPreview" class="btn btn-xs btn-icon-only" data-i18n-title="action.preview" aria-label="Preview">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  </button>
+                  <button type="button" id="btnMonCalc" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="action.calcWrite" aria-label="Run and Write">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  </button>
+                  <button type="button" id="btnMonLocateDef" class="btn btn-xs btn-icon-only" data-i18n-title="action.edit" aria-label="Edit">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  </button>
                 </div>
               </div>
 
@@ -561,8 +631,14 @@
                 <div class="mon-tabs-section" id="monTabsSection">
                   <div class="subbar">
                     <div class="subtabs type-tabs">
-                      <button type="button" class="subtab is-active" data-subtab="operands" data-i18n="monitor.tabOperands">变量快照</button>
-                      <button type="button" class="subtab" data-subtab="logs" data-i18n="monitor.tabLogs">执行日志</button>
+                      <button type="button" class="subtab is-active" data-subtab="operands">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
+                        <span data-i18n="monitor.tabOperands">变量快照</span>
+                      </button>
+                      <button type="button" class="subtab" data-subtab="logs">
+                        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                        <span data-i18n="monitor.tabLogs">执行日志</span>
+                      </button>
                     </div>
                     <span class="mono-muted" id="monSubMeta">—</span>
                   </div>
@@ -839,7 +915,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261127-15"></script>
-  <script src="/static/app.js?v=20261127-15"></script>
+  <script src="/static/i18n.js?v=20261127-17"></script>
+  <script src="/static/app.js?v=20261127-17"></script>
 </body>
 </html>

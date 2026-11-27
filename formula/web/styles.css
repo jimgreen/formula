@@ -10,6 +10,167 @@
   --def-expr-w: 340px;
   --mon-list-w: 58%;
   --mon-chart-h: 48%;
+  --accent-2: #A78BFA;
+  --aurora-a: rgba(125, 211, 252, 0.16);
+  --aurora-b: rgba(196, 181, 253, 0.14);
+  --aurora-c: rgba(110, 231, 183, 0.12);
+  --glass-highlight: rgba(255, 255, 255, 0.10);
+}
+
+/* ==================== 0A. 星穹仙岚 (celestial-aurora · 默认暗色仙气科幻) ==================== */
+:root[data-theme="celestial-aurora"] {
+  color-scheme: dark;
+  --font-sans: "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-heading: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, ui-monospace, monospace;
+
+  --bg-canvas: #0B1024;
+  --bg-surface: rgba(19, 27, 56, 0.72);
+  --bg-subtle: rgba(28, 40, 78, 0.68);
+  --bg-hover: rgba(147, 197, 253, 0.10);
+  --table-stripe: rgba(24, 34, 68, 0.56);
+  --table-hover: rgba(125, 211, 252, 0.12);
+  --bg-selected: rgba(125, 211, 252, 0.16);
+
+  --sidebar-bg: rgba(11, 16, 38, 0.86);
+  --sidebar-border: rgba(196, 218, 255, 0.14);
+  --sidebar-title: #8298C4;
+  --sidebar-text: #C7D7F5;
+  --sidebar-hover: rgba(196, 181, 253, 0.12);
+  --sidebar-active-bg: linear-gradient(90deg, rgba(125, 211, 252, 0.20), rgba(196, 181, 253, 0.16));
+  --sidebar-active-text: #F6F9FF;
+  --sidebar-active-bar: #7DD3FC;
+
+  --text-primary: #F1F6FF;
+  --text-secondary: #A6B8DC;
+  --text-tertiary: #7186B0;
+  --border-color: rgba(196, 220, 255, 0.14);
+  --border-strong: rgba(196, 220, 255, 0.25);
+  --border: 1px solid var(--border-color);
+
+  --accent: #7DD3FC;
+  --accent-2: #C4B5FD;
+  --accent-hover: #BAE6FD;
+  --accent-contrast: #0B1228;
+  --accent-soft: rgba(125, 211, 252, 0.15);
+  --accent-ring: rgba(167, 139, 250, 0.30);
+
+  --ok: #6EE7B7;
+  --ok-soft: rgba(110, 231, 183, 0.15);
+  --warn: #FCD34D;
+  --warn-soft: rgba(252, 211, 77, 0.15);
+  --danger: #FDA4AF;
+  --danger-soft: rgba(253, 164, 175, 0.16);
+
+  --radius-card: 16px;
+  --radius-btn: 10px;
+  --radius-input: 10px;
+  --radius-dialog: 20px;
+  --radius-pill: 9999px;
+  --shadow-card: 0 10px 30px rgba(5, 8, 26, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-dialog: 0 24px 64px rgba(4, 7, 22, 0.62), 0 0 36px rgba(167, 139, 250, 0.14);
+  --ease: 200ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  --aurora-a: rgba(125, 211, 252, 0.20);
+  --aurora-b: rgba(196, 181, 253, 0.18);
+  --aurora-c: rgba(110, 231, 183, 0.14);
+  --glass-highlight: rgba(255, 255, 255, 0.11);
+
+  --chart-grid: rgba(196, 220, 255, 0.10);
+  --chart-axis: #A6B8DC;
+  --chart-line: #7DD3FC;
+  --chart-fill: rgba(125, 211, 252, 0.18);
+  --chart-pill-bg: rgba(17, 25, 52, 0.92);
+  --chart-pill-border: rgba(196, 220, 255, 0.32);
+  --chart-pill-text: #F1F6FF;
+  --scroll-track: rgba(11, 16, 36, 0.55);
+  --scroll-thumb: rgba(147, 197, 253, 0.28);
+  --code-kw: #D8B4FE;
+  --code-str: #6EE7B7;
+  --code-num: #FDE68A;
+  --code-com: #7186B0;
+  --code-var: #7DD3FC;
+  --code-fn: #93C5FD;
+  --code-err-bg: rgba(253, 164, 175, 0.20);
+  --flash-bg: rgba(110, 231, 183, 0.24);
+}
+
+/* ==================== 0B. 云端仙境 (ethereal-mist · 浅色琉璃仙气科幻) ==================== */
+:root[data-theme="ethereal-mist"] {
+  color-scheme: light;
+  --font-sans: "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-heading: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, ui-monospace, monospace;
+
+  --bg-canvas: #F1F5FF;
+  --bg-surface: rgba(255, 255, 255, 0.78);
+  --bg-subtle: rgba(238, 244, 255, 0.78);
+  --bg-hover: rgba(99, 145, 255, 0.08);
+  --table-stripe: rgba(244, 248, 255, 0.70);
+  --table-hover: rgba(125, 211, 252, 0.14);
+  --bg-selected: rgba(99, 145, 255, 0.13);
+
+  --sidebar-bg: rgba(24, 33, 66, 0.88);
+  --sidebar-border: rgba(255, 255, 255, 0.12);
+  --sidebar-title: #8FA4CC;
+  --sidebar-text: #D6E3FA;
+  --sidebar-hover: rgba(196, 181, 253, 0.14);
+  --sidebar-active-bg: linear-gradient(90deg, rgba(125, 211, 252, 0.26), rgba(167, 139, 250, 0.22));
+  --sidebar-active-text: #FFFFFF;
+  --sidebar-active-bar: #93C5FD;
+
+  --text-primary: #1E294A;
+  --text-secondary: #5B6E96;
+  --text-tertiary: #8B9DC2;
+  --border-color: rgba(132, 160, 218, 0.22);
+  --border-strong: rgba(132, 160, 218, 0.36);
+  --border: 1px solid var(--border-color);
+
+  --accent: #4F7CFF;
+  --accent-2: #9B7BFF;
+  --accent-hover: #3B6AF5;
+  --accent-contrast: #FFFFFF;
+  --accent-soft: rgba(79, 124, 255, 0.11);
+  --accent-ring: rgba(155, 123, 255, 0.24);
+
+  --ok: #10B981;
+  --ok-soft: rgba(16, 185, 129, 0.12);
+  --warn: #D97706;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --danger: #E11D48;
+  --danger-soft: rgba(225, 29, 72, 0.10);
+
+  --radius-card: 16px;
+  --radius-btn: 10px;
+  --radius-input: 10px;
+  --radius-dialog: 20px;
+  --radius-pill: 9999px;
+  --shadow-card: 0 8px 26px rgba(68, 96, 168, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.90);
+  --shadow-dialog: 0 24px 60px rgba(45, 70, 138, 0.18);
+  --ease: 200ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  --aurora-a: rgba(125, 211, 252, 0.28);
+  --aurora-b: rgba(196, 181, 253, 0.24);
+  --aurora-c: rgba(110, 231, 183, 0.18);
+  --glass-highlight: rgba(255, 255, 255, 0.85);
+
+  --chart-grid: rgba(132, 160, 218, 0.20);
+  --chart-axis: #5B6E96;
+  --chart-line: #4F7CFF;
+  --chart-fill: rgba(79, 124, 255, 0.14);
+  --chart-pill-bg: rgba(255, 255, 255, 0.94);
+  --chart-pill-border: rgba(132, 160, 218, 0.36);
+  --chart-pill-text: #1E294A;
+  --scroll-track: rgba(232, 240, 255, 0.7);
+  --scroll-thumb: rgba(140, 168, 224, 0.48);
+  --code-kw: #7C3AED;
+  --code-str: #059669;
+  --code-num: #D97706;
+  --code-com: #8B9DC2;
+  --code-var: #4F7CFF;
+  --code-fn: #0284C7;
+  --code-err-bg: rgba(225, 29, 72, 0.12);
+  --flash-bg: rgba(16, 185, 129, 0.18);
 }
 
 /* ==================== 1. 极简明亮 (minimalist-light · 默认) ==================== */
@@ -723,13 +884,17 @@
   --warn-soft: rgba(255, 176, 32, 0.15);
   --danger: #FF4D6D;
   --danger-soft: rgba(255, 77, 109, 0.16);
-  --radius-card: 6px;
-  --radius-btn: 4px;
-  --radius-input: 4px;
-  --radius-dialog: 8px;
-  --radius-pill: 4px;
-  --shadow-card: 0 0 0 1px rgba(0, 229, 255, 0.08), 0 8px 24px rgba(0, 8, 24, 0.55);
-  --shadow-dialog: 0 0 28px rgba(0, 229, 255, 0.18), 0 24px 64px rgba(0, 0, 0, 0.72);
+  --radius-card: 14px;
+  --radius-btn: 9px;
+  --radius-input: 9px;
+  --radius-dialog: 18px;
+  --radius-pill: 9999px;
+  --accent-2: #818CF8;
+  --aurora-a: rgba(56, 225, 255, 0.16);
+  --aurora-b: rgba(129, 140, 248, 0.14);
+  --aurora-c: rgba(45, 212, 191, 0.12);
+  --shadow-card: 0 8px 28px rgba(0, 10, 32, 0.44), inset 0 1px 0 rgba(186, 245, 255, 0.10);
+  --shadow-dialog: 0 0 32px rgba(0, 229, 255, 0.16), 0 24px 64px rgba(0, 0, 0, 0.65);
   --chart-grid: rgba(0, 229, 255, 0.11);
   --chart-axis: #7DA2C4;
   --chart-line: #00E5FF;
@@ -785,13 +950,17 @@
   --warn-soft: rgba(251, 191, 36, 0.15);
   --danger: #FB7185;
   --danger-soft: rgba(251, 113, 133, 0.16);
-  --radius-card: 6px;
-  --radius-btn: 4px;
-  --radius-input: 4px;
-  --radius-dialog: 8px;
-  --radius-pill: 4px;
-  --shadow-card: 0 0 0 1px rgba(192, 132, 252, 0.09), 0 8px 24px rgba(9, 4, 24, 0.58);
-  --shadow-dialog: 0 0 28px rgba(192, 132, 252, 0.20), 0 24px 64px rgba(0, 0, 0, 0.72);
+  --radius-card: 14px;
+  --radius-btn: 9px;
+  --radius-input: 9px;
+  --radius-dialog: 18px;
+  --radius-pill: 9999px;
+  --accent-2: #7DD3FC;
+  --aurora-a: rgba(192, 132, 252, 0.18);
+  --aurora-b: rgba(125, 211, 252, 0.14);
+  --aurora-c: rgba(244, 114, 182, 0.11);
+  --shadow-card: 0 8px 28px rgba(10, 4, 28, 0.46), inset 0 1px 0 rgba(233, 213, 255, 0.10);
+  --shadow-dialog: 0 0 32px rgba(192, 132, 252, 0.18), 0 24px 64px rgba(0, 0, 0, 0.65);
   --chart-grid: rgba(192, 132, 252, 0.12);
   --chart-axis: #A695C9;
   --chart-line: #C084FC;
@@ -847,13 +1016,17 @@
   --warn-soft: rgba(251, 191, 36, 0.15);
   --danger: #FF5C77;
   --danger-soft: rgba(255, 92, 119, 0.16);
-  --radius-card: 6px;
-  --radius-btn: 4px;
-  --radius-input: 4px;
-  --radius-dialog: 8px;
-  --radius-pill: 4px;
-  --shadow-card: 0 0 0 1px rgba(0, 230, 118, 0.08), 0 8px 24px rgba(2, 14, 8, 0.56);
-  --shadow-dialog: 0 0 26px rgba(0, 230, 118, 0.18), 0 24px 64px rgba(0, 0, 0, 0.72);
+  --radius-card: 14px;
+  --radius-btn: 9px;
+  --radius-input: 9px;
+  --radius-dialog: 18px;
+  --radius-pill: 9999px;
+  --accent-2: #5EEAD4;
+  --aurora-a: rgba(52, 211, 153, 0.16);
+  --aurora-b: rgba(94, 234, 212, 0.14);
+  --aurora-c: rgba(125, 211, 252, 0.10);
+  --shadow-card: 0 8px 28px rgba(2, 16, 10, 0.45), inset 0 1px 0 rgba(167, 243, 208, 0.10);
+  --shadow-dialog: 0 0 30px rgba(0, 230, 118, 0.16), 0 24px 64px rgba(0, 0, 0, 0.65);
   --chart-grid: rgba(0, 230, 118, 0.11);
   --chart-axis: #7EB396;
   --chart-line: #00E676;
@@ -873,37 +1046,28 @@
   --flash-bg: rgba(0, 230, 118, 0.24);
 }
 
-/* 特色风格专属强化（对齐 SCADA ui-theme.css） */
-[data-theme="sci-fi-cyan"] .workbench-content {
+/* 全站仙气星云氛围底纹（柔和极光雾晕，彻底告别硬工业方格） */
+.workbench-content {
+  background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(circle at 12% 0%, rgba(0, 229, 255, 0.08), transparent 46%),
-    linear-gradient(rgba(0, 229, 255, 0.032) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 229, 255, 0.032) 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px, 28px 28px;
+    radial-gradient(ellipse 64% 52% at 14% 8%, var(--aurora-a), transparent 64%),
+    radial-gradient(ellipse 58% 50% at 86% 18%, var(--aurora-b), transparent 62%),
+    radial-gradient(ellipse 62% 46% at 50% 94%, var(--aurora-c), transparent 68%);
 }
-[data-theme="sci-fi-purple"] .workbench-content {
-  background-image:
-    radial-gradient(circle at 14% 0%, rgba(192, 132, 252, 0.10), transparent 48%),
-    linear-gradient(rgba(192, 132, 252, 0.038) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(192, 132, 252, 0.038) 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px, 28px 28px;
+
+.panel,
+.workbench-topbar,
+.stats-compact,
+.kpi-card,
+.energy-node,
+.hero-bottom-strip,
+.hero-live-feed,
+.cell-popover,
+.modal {
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
 }
-[data-theme="sci-fi-matrix"] .workbench-content {
-  background-image:
-    radial-gradient(circle at 12% 0%, rgba(0, 230, 118, 0.08), transparent 46%),
-    linear-gradient(rgba(0, 230, 118, 0.032) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 230, 118, 0.032) 1px, transparent 1px);
-  background-size: 100% 100%, 28px 28px, 28px 28px;
-}
-[data-theme="glassmorphism"] .workbench-content {
-  background: radial-gradient(circle at 14% 16%, #1E293B 0%, #0F172A 56%, #070B14 100%);
-}
-[data-theme="glassmorphism"] .panel,
-[data-theme="glassmorphism"] .workbench-topbar,
-[data-theme="glassmorphism"] .stats-compact {
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
-}
+
 [data-theme="editorial"] .panel-title,
 [data-theme="editorial"] .workbench-brand strong em {
   font-family: var(--font-heading);
@@ -4279,4 +4443,452 @@ body.view-dashboard .workbench-content {
   text-align: center;
   font-size: 12px;
   color: var(--text-tertiary);
+}
+
+/* ============================================================================
+ * 全站「仙气 · 柔光科幻」视觉美学升级层（去硬核工业感，柔和通透琉璃质感）
+ * ========================================================================== */
+
+/* 1. 顶栏与流云琉璃冠（取代硬切角工业梯形） */
+.workbench-topbar {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08), inset 0 -1px 0 var(--glass-highlight);
+}
+
+.workbench-brand .brand-icon {
+  border-radius: 11px;
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  box-shadow: 0 4px 16px var(--accent-ring), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.bridge-crest {
+  height: 40px;
+  align-self: center;
+  padding: 0 24px;
+  gap: 14px;
+  clip-path: none;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(135deg, var(--accent-soft) 0%, var(--bg-subtle) 52%, var(--ok-soft) 100%);
+  box-shadow: 0 4px 22px var(--accent-ring), inset 0 1px 0 var(--glass-highlight);
+}
+
+.bridge-crest strong {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  background: linear-gradient(90deg, var(--text-primary) 0%, var(--accent) 55%, var(--accent-2) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.crest-wing {
+  width: 26px;
+  height: 1.5px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2));
+  opacity: 0.72;
+}
+
+.crest-wing.right {
+  background: linear-gradient(90deg, var(--accent-2), var(--accent), transparent);
+}
+
+.live-clock {
+  border-radius: 9999px;
+  padding: 4px 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+/* 2. 柔光按钮与高可读性纯图标按钮 */
+.btn {
+  border-color: var(--border-color);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  transition: transform var(--ease), background var(--ease), border-color var(--ease), color var(--ease), box-shadow var(--ease);
+}
+
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px var(--accent-ring), inset 0 1px 0 var(--glass-highlight);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  border-color: transparent;
+  color: var(--accent-contrast);
+  box-shadow: 0 4px 18px var(--accent-ring), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.07);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  border-color: transparent;
+  color: var(--accent-contrast);
+  box-shadow: 0 6px 22px var(--accent-ring);
+}
+
+.btn-icon-only {
+  padding: 0 !important;
+  width: 28px;
+  min-width: 28px;
+  justify-content: center;
+}
+
+.btn-xs.btn-icon-only {
+  width: 24px;
+  min-width: 24px;
+}
+
+.btn-icon-only .ico {
+  width: 14px;
+  height: 14px;
+}
+
+.btn-xs.btn-icon-only .ico {
+  width: 13px;
+  height: 13px;
+}
+
+.subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 9999px;
+}
+
+.subtab .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.feed-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.feed-title .ico {
+  color: var(--accent);
+}
+
+/* 3. 大屏幕主画面：缥缈极光云雾 + 弧形柔光星角 + 流光琉璃核心 */
+.screen-frame {
+  border-radius: 20px;
+  border: 1px solid var(--border-color);
+  background:
+    radial-gradient(ellipse 66% 56% at 50% 46%, var(--aurora-a) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 48% at 18% 22%, var(--aurora-b) 0%, transparent 66%),
+    radial-gradient(ellipse 52% 48% at 84% 76%, var(--aurora-c) 0%, transparent 66%),
+    var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+/* 彻底移除硬工业方格线，改为极柔微尘光场 */
+.screen-frame::before {
+  background-image:
+    radial-gradient(circle at 22% 30%, var(--glass-highlight) 1px, transparent 1.5px),
+    radial-gradient(circle at 74% 66%, var(--glass-highlight) 1px, transparent 1.5px),
+    radial-gradient(circle at 52% 18%, var(--glass-highlight) 1px, transparent 1.5px);
+  background-size: 96px 96px, 124px 124px, 148px 148px;
+  opacity: 0.45;
+  mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.9) 18%, transparent 88%);
+}
+
+/* 柔和弧形星环角饰（取代硬朗工业直角） */
+.cockpit-corner {
+  width: 24px;
+  height: 24px;
+  opacity: 0.42;
+  border-color: var(--accent);
+}
+
+.cockpit-corner.tl { top: 8px; left: 8px; border-width: 1.5px 0 0 1.5px; border-top-left-radius: 14px; }
+.cockpit-corner.tr { top: 8px; right: 8px; border-width: 1.5px 1.5px 0 0; border-top-right-radius: 14px; }
+.cockpit-corner.bl { bottom: 8px; left: 8px; border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 14px; }
+.cockpit-corner.br { bottom: 8px; right: 8px; border-width: 0 1.5px 1.5px 0; border-bottom-right-radius: 14px; }
+
+/* 舞台去生硬虚线框，叠缓动仙气云雾极光 */
+.hero-stage {
+  border: 0;
+  border-radius: 18px;
+  background: radial-gradient(ellipse 68% 64% at 50% 50%, var(--aurora-a) 0%, transparent 72%);
+}
+
+[data-color-scheme="dark"] .hero-stage {
+  border: 0;
+  background:
+    radial-gradient(ellipse 56% 52% at 50% 50%, var(--aurora-b) 0%, transparent 64%),
+    radial-gradient(ellipse 70% 60% at 50% 50%, var(--aurora-a) 0%, transparent 74%);
+}
+
+.aurora-mist {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    radial-gradient(ellipse 42% 36% at 32% 40%, var(--aurora-a), transparent 72%),
+    radial-gradient(ellipse 40% 34% at 68% 58%, var(--aurora-b), transparent 72%),
+    radial-gradient(ellipse 36% 32% at 52% 28%, var(--aurora-c), transparent 74%);
+  filter: blur(26px);
+  opacity: 0.78;
+  animation: auroraBreathe 14s ease-in-out infinite alternate;
+}
+
+@keyframes auroraBreathe {
+  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); opacity: 0.68; }
+  100% { transform: translate3d(1.5%, 1.2%, 0) scale(1.06); opacity: 0.92; }
+}
+
+/* 柔光 KPI 卡 & 节点玉片 */
+.kpi-card {
+  border-radius: 16px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.kpi-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 10px 28px var(--accent-ring), inset 0 1px 0 var(--glass-highlight);
+  transform: translateY(-2px);
+}
+
+.kpi-icon {
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: linear-gradient(135deg, var(--accent-soft), var(--aurora-b));
+}
+
+.kpi-icon.ok {
+  border-color: var(--border-color);
+  background: linear-gradient(135deg, var(--ok-soft), var(--accent-soft));
+}
+
+.energy-node {
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.energy-node:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 10px 26px var(--accent-ring), inset 0 1px 0 var(--glass-highlight);
+}
+
+.energy-node.is-active {
+  border-color: var(--border-strong);
+  box-shadow: 0 8px 24px var(--ok-soft), inset 0 1px 0 var(--glass-highlight);
+}
+
+.node-icon {
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent-soft), var(--aurora-b));
+}
+
+.env-chip {
+  padding: 4px 11px;
+  gap: 6px;
+  border-radius: 9999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  backdrop-filter: blur(12px);
+}
+
+.env-chip .ico {
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
+
+/* 中央核心 HUD：告别硬切角八边形，升级为流光琉璃软圆角仙环核心 */
+.hero-center-hud {
+  padding: 1.5px;
+  clip-path: none;
+  border-radius: 26px;
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 52%, var(--ok) 100%);
+  filter: none;
+  box-shadow:
+    0 18px 46px rgba(6, 10, 32, 0.34),
+    0 0 42px var(--accent-ring),
+    0 0 72px var(--aurora-b);
+}
+
+.hud-frame {
+  clip-path: none;
+  border-radius: 24.5px;
+  padding: 18px 24px;
+  background: var(--bg-surface);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+[data-color-scheme="dark"] .hud-frame {
+  background: radial-gradient(circle at 26% 24%, rgba(196, 181, 253, 0.14), var(--bg-surface) 68%);
+}
+
+.hud-grad-start {
+  stop-color: var(--accent);
+}
+
+.hud-grad-end {
+  stop-color: var(--accent-2);
+}
+
+.hud-radar-ring {
+  stroke: var(--accent);
+  opacity: 0.48;
+  animation: formulaHudSpin 36s linear infinite;
+}
+
+.hud-radar-inner {
+  stroke: var(--accent-2);
+  opacity: 0.36;
+  transform-origin: 60px 60px;
+  animation: formulaHudSpin 24s linear infinite reverse;
+}
+
+.hud-pct strong {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 58%, var(--ok) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* 柔光极光渐变 SVG 流丝 */
+.flow-stop-in-a { stop-color: var(--ok); }
+.flow-stop-in-b { stop-color: var(--accent); }
+.flow-stop-out-a { stop-color: var(--accent); }
+.flow-stop-out-b { stop-color: var(--accent-2); }
+
+.flow-track {
+  stroke: var(--aurora-a);
+  stroke-width: 7;
+  opacity: 0.55;
+}
+
+.flow-track.output {
+  stroke: var(--aurora-b);
+}
+
+.flow-track.idle {
+  stroke: var(--border-color);
+  stroke-width: 1.5;
+  opacity: 0.38;
+}
+
+.flow-path {
+  stroke: url(#flowGradIn);
+  stroke-width: 2.5;
+  stroke-dasharray: 12 10;
+  animation: formulaFlowDash 1.45s linear infinite;
+}
+
+.flow-path.output {
+  stroke: url(#flowGradOut);
+}
+
+.flow-path.idle {
+  stroke: var(--text-tertiary);
+  stroke-width: 1.3;
+  stroke-dasharray: 3 8;
+  opacity: 0.45;
+}
+
+/* 4. 底部态势条、工作台面板、侧栏、浮层与弹窗统一柔和化 */
+.hero-bottom-strip,
+.hero-live-feed {
+  border-radius: 16px;
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-card);
+}
+
+.strip-badge {
+  border-radius: 9999px;
+  padding: 5px 12px;
+  border-color: var(--border-strong);
+  background: linear-gradient(135deg, var(--ok-soft), var(--accent-soft));
+}
+
+.mini-kpi-card {
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+}
+
+.mini-kpi-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px var(--accent-ring);
+}
+
+.panel,
+.stats.stats-compact {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-card);
+}
+
+.workbench-sidebar {
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+}
+
+.workbench-sidebar .nav {
+  border-radius: 11px;
+}
+
+.modal-backdrop {
+  background: rgba(8, 12, 28, 0.48);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.modal {
+  border-radius: var(--radius-dialog);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-dialog);
+}
+
+.cell-popover {
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-dialog);
+}
+
+.badge {
+  border-radius: 9999px;
+}
+
+.chip {
+  border-radius: 9999px;
+  padding: 0 8px;
+}
+
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 24px;
+  height: 22px;
+  border-radius: 7px;
+  transition: background var(--ease), border-color var(--ease), color var(--ease), transform var(--ease);
+}
+
+.mini-btn .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.mini-btn:hover {
+  transform: translateY(-1px);
 }
