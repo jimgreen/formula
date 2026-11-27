@@ -1,32 +1,25 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="slate-daylight">
+<html lang="zh-CN" data-theme="minimalist-light" data-color-scheme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-7" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-8" />
 </head>
-<body>
+<body class="workbench">
   <div class="app-shell">
-    <!-- 顶部上下文栏 (38px 单行紧凑) -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="brand">
-          <svg class="icon-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 6h16M4 18h16M7 6l5 6-5 6" />
-          </svg>
-          <h1 class="brand-title" data-i18n="app.brand">Formula Studio</h1>
-        </div>
-
-        <nav class="mode-switch" role="tablist">
-          <button type="button" class="mode-tab is-active" data-view="definitions" data-i18n="nav.definitions">公式定义</button>
-          <button type="button" class="mode-tab" data-view="monitor" data-i18n="nav.monitor">实时监视</button>
-        </nav>
-
+    <!-- 顶部通栏 (56px，与 SCADA workbench-topbar 完全对齐) -->
+    <header class="workbench-topbar topbar">
+      <div class="workbench-brand">
+        <span class="brand-icon" aria-hidden="true">∑</span>
+        <strong>
+          <em data-i18n="app.brand">Formula Studio</em>
+          <span data-i18n="app.subtitle">公式定义与实时监视</span>
+        </strong>
         <span id="dbPathBadge" class="path-badge" title="">—</span>
       </div>
 
-      <div class="topbar-right">
+      <div class="header-tools">
         <button type="button" id="btnToggleSchedTop" class="btn btn-compact btn-status">
           <span class="status-dot" id="schedDotTop"></span>
           <span id="schedLabelTop" data-i18n="sched.stopped">调度停止</span>
@@ -43,96 +36,116 @@
           <span data-i18n="action.calcAll">全量计算</span>
         </button>
 
-        <select id="themeSelect" class="select-compact" aria-label="Theme">
-          <option value="slate-daylight" data-i18n="theme.slateDaylight">冷灰工程</option>
-          <option value="minimalist-light" data-i18n="theme.minimalistLight">极简明亮</option>
-          <option value="precision-dark" data-i18n="theme.precisionDark">精密暗黑</option>
-          <option value="ocean-slate" data-i18n="theme.oceanSlate">深海工业蓝</option>
-          <option value="sci-fi-cyan" data-i18n="theme.sciFiCyan">科幻电光青</option>
-          <option value="nord-dark" data-i18n="theme.nordDark">北欧极夜</option>
-        </select>
+        <div class="ui-global-controls">
+          <select id="themeSelect" class="ui-theme-select" aria-label="Theme">
+            <option value="minimalist-light" data-i18n="theme.minimalistLight">极简明亮</option>
+            <option value="arctic-frost" data-i18n="theme.arcticFrost">极地冰蓝</option>
+            <option value="warm-paper" data-i18n="theme.warmPaper">护眼暖纸</option>
+            <option value="slate-daylight" data-i18n="theme.slateDaylight">冷灰工程</option>
+            <option value="bento-grid" data-i18n="theme.bentoGrid">便当盒网格</option>
+            <option value="editorial" data-i18n="theme.editorial">编辑杂志</option>
+            <option value="precision-dark" data-i18n="theme.precisionDark">精密暗黑</option>
+            <option value="ocean-slate" data-i18n="theme.oceanSlate">深海工业蓝</option>
+            <option value="nord-dark" data-i18n="theme.nordDark">北欧极夜</option>
+            <option value="industrial-amber" data-i18n="theme.industrialAmber">碳黑琥珀</option>
+            <option value="glassmorphism" data-i18n="theme.glassmorphism">毛玻璃拟态</option>
+            <option value="sci-fi-cyan" data-i18n="theme.sciFiCyan">科幻 · 电光青</option>
+            <option value="sci-fi-purple" data-i18n="theme.sciFiPurple">科幻 · 赛博紫</option>
+            <option value="sci-fi-matrix" data-i18n="theme.sciFiMatrix">科幻 · 矩阵绿</option>
+          </select>
 
-        <select id="langSelect" class="select-compact" aria-label="Language">
-          <option value="zh-CN">中文</option>
-          <option value="en-US">English</option>
-          <option value="ru-RU">Русский</option>
-        </select>
+          <select id="langSelect" class="ui-lang-select" aria-label="Language">
+            <option value="zh-CN">中文</option>
+            <option value="en-US">English</option>
+            <option value="ru-RU">Русский</option>
+          </select>
+        </div>
       </div>
     </header>
 
-    <!-- 单行紧凑指标条 (32px) -->
-    <section class="kpi-strip" aria-label="Metrics">
-      <div class="kpi-item">
-        <span class="kpi-label" data-i18n="kpi.total">公式</span>
-        <span class="kpi-value" id="kpiTotal">0</span>
-        <span class="kpi-unit">/ <span id="kpiEnabled">0</span></span>
-      </div>
-      <div class="kpi-sep"></div>
-      <div class="kpi-item">
-        <span class="kpi-label" data-i18n="kpi.ok">正常</span>
-        <span class="kpi-value text-ok" id="kpiOk">0</span>
-      </div>
-      <div class="kpi-sep"></div>
-      <div class="kpi-item">
-        <span class="kpi-label" data-i18n="kpi.error">异常</span>
-        <span class="kpi-value" id="kpiError">0</span>
-      </div>
-      <div class="kpi-sep"></div>
-      <div class="kpi-item">
-        <span class="kpi-label" data-i18n="kpi.idle">待运行</span>
-        <span class="kpi-value" id="kpiIdle">0</span>
-      </div>
-      <div class="kpi-sep"></div>
-      <div class="kpi-item">
-        <span class="kpi-label" data-i18n="kpi.avgMs">均值耗时</span>
-        <span class="kpi-value" id="kpiAvgMs">0.00</span>
-        <span class="kpi-unit">ms</span>
-      </div>
-      <div class="kpi-sep"></div>
-      <div class="kpi-item kpi-grow">
-        <span class="kpi-label" data-i18n="kpi.lastRun">最近执行</span>
-        <span class="kpi-value kpi-time" id="kpiLastRun">—</span>
-      </div>
-      <div class="kpi-sep"></div>
-      <div class="kpi-item">
-        <span class="kpi-label" data-i18n="kpi.cycles">调度轮次</span>
-        <span class="kpi-value" id="kpiCycles">0</span>
-      </div>
-    </section>
+    <!-- 主体工作台骨架：深色侧边栏 + 8px 分割条 + 右侧内容区（与 SCADA workbench-shell 对齐） -->
+    <div class="workbench-shell" id="workbenchShell">
+      <!-- 左侧深色导航栏：融合主视图切换与公式分类目录 -->
+      <aside class="workbench-sidebar" id="workbenchSidebar">
+        <div class="side-title" data-i18n="nav.workbench">工作台</div>
+        <nav class="side-nav" role="tablist">
+          <button type="button" class="nav mode-tab is-active" data-view="definitions" aria-current="page">
+            <span>
+              <svg class="ui-nav-icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h14"/><path d="M17 10l4 4-4 4"/></svg>
+            </span>
+            <b data-i18n="nav.definitions">公式定义</b>
+          </button>
+          <button type="button" class="nav mode-tab" data-view="monitor">
+            <span>
+              <svg class="ui-nav-icon" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </span>
+            <b data-i18n="nav.monitor">实时监视</b>
+          </button>
+        </nav>
 
-    <!-- 主工作区 -->
-    <main class="workspace">
-      <!-- ================= 视图 1：公式定义工作台 ================= -->
-      <section id="viewDefinitions" class="view-pane is-active">
-        <div class="def-grid" id="defGrid">
-          <!-- 左栏：公式分类与公式树 -->
-          <aside class="panel tree-panel" id="defTreePanel">
-            <div class="panel-head">
-              <h2 class="panel-title" data-i18n="tree.title">公式分类</h2>
-              <div class="panel-actions">
-                <button type="button" id="btnNewType" class="icon-btn" data-i18n-title="tree.newType">
-                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                </button>
-                <button type="button" id="btnRefreshAll" class="icon-btn" data-i18n-title="action.refresh">
-                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                </button>
-              </div>
-            </div>
-            <div class="tree-search">
-              <input type="search" id="treeSearchInput" class="input-compact" data-i18n-placeholder="tree.searchPlaceholder" placeholder="筛选分类或公式..." />
-            </div>
-            <div id="typeTreeContainer" class="tree-body"></div>
-          </aside>
-
-          <!-- 竖向分割条：分类树 <-> 右侧主区 -->
-          <div class="splitter splitter-v" id="splitDefTree" data-splitter="defTree" role="separator" aria-orientation="vertical" data-i18n-title="splitter.dragHint">
-            <button type="button" class="splitter-toggle" data-splitter-toggle="defTree" data-i18n-title="splitter.togglePanel" aria-label="Toggle">‹</button>
-            <span class="splitter-label splitter-label-v" data-i18n="tree.title">公式分类</span>
+        <div class="side-section-head">
+          <span class="side-title" data-i18n="tree.title">公式分类</span>
+          <div class="side-actions">
+            <button type="button" id="btnNewType" class="side-icon-btn" data-i18n-title="tree.newType">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button type="button" id="btnRefreshAll" class="side-icon-btn" data-i18n-title="action.refresh">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
           </div>
+        </div>
+        <div class="side-search">
+          <input type="search" id="treeSearchInput" class="side-search-input" data-i18n-placeholder="tree.searchPlaceholder" placeholder="筛选分类或公式..." />
+        </div>
+        <div id="typeTreeContainer" class="tree-body side-tree"></div>
+      </aside>
 
-          <!-- 右侧主区：上为公式主表，下为表达式与操作数工作台 -->
+      <!-- 竖向分割条：深色侧边栏 <-> 主工作区 -->
+      <div class="splitter splitter-v" id="splitDefTree" data-splitter="defTree" role="separator" aria-orientation="vertical" data-i18n-title="splitter.dragHint">
+        <button type="button" class="splitter-toggle" data-splitter-toggle="defTree" data-i18n-title="splitter.togglePanel" aria-label="Toggle">‹</button>
+        <span class="splitter-label splitter-label-v" data-i18n="nav.workbench">工作台</span>
+      </div>
+
+      <!-- 右侧主内容区（SCADA workbench-content） -->
+      <main class="workbench-content workspace">
+        <!-- 单行紧凑指标条 (与 SCADA scdfe_d stats-compact 一致) -->
+        <section class="stats stats-compact kpi-strip" aria-label="Metrics">
+          <div class="kpi-item">
+            <span class="kpi-label" data-i18n="kpi.total">公式</span>
+            <strong class="kpi-value" id="kpiTotal">0</strong>
+            <span class="kpi-unit">/ <span id="kpiEnabled">0</span></span>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label" data-i18n="kpi.ok">正常</span>
+            <strong class="kpi-value text-ok" id="kpiOk">0</strong>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label" data-i18n="kpi.error">异常</span>
+            <strong class="kpi-value" id="kpiError">0</strong>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label" data-i18n="kpi.idle">待运行</span>
+            <strong class="kpi-value" id="kpiIdle">0</strong>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label" data-i18n="kpi.avgMs">均值耗时</span>
+            <strong class="kpi-value" id="kpiAvgMs">0.00</strong>
+            <span class="kpi-unit">ms</span>
+          </div>
+          <div class="kpi-item kpi-grow">
+            <span class="kpi-label" data-i18n="kpi.lastRun">最近执行</span>
+            <strong class="kpi-value kpi-time" id="kpiLastRun">—</strong>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-label" data-i18n="kpi.cycles">调度轮次</span>
+            <strong class="kpi-value" id="kpiCycles">0</strong>
+          </div>
+        </section>
+
+        <!-- ================= 视图 1：公式定义工作台 ================= -->
+        <section id="viewDefinitions" class="view-pane is-active">
           <div class="def-main" id="defMain">
-            <!-- 上区：公式定义高密度表格 -->
+            <!-- 上区：公式定义高密度表格卡片 -->
             <div class="panel def-list-panel" id="defListPanel">
               <div class="toolbar">
                 <div class="toolbar-group">
@@ -172,8 +185,8 @@
                       <th class="col-upd" data-i18n="col.updateType">触发方式</th>
                       <th class="col-period num sortable" data-sort-def="update_time" data-i18n="col.period">周期 (s)</th>
                       <th class="col-order num sortable" data-sort-def="compute_order" data-i18n="col.order">优先级</th>
-                      <th class="col-expr" data-i18n="col.expr">公式串</th>
-                      <th class="col-ops num" data-i18n="col.operands">点位</th>
+                      <th class="col-expr" data-i18n="col.expr">Python 代码</th>
+                      <th class="col-ops num" data-i18n="col.operands">变量</th>
                       <th class="col-en" data-i18n="col.enabled">启用</th>
                       <th class="col-st sortable" data-sort-def="status" data-i18n="col.status">状态</th>
                     </tr>
@@ -189,7 +202,7 @@
               <span class="splitter-label splitter-label-h" data-i18n="editor.title">公式编辑</span>
             </div>
 
-            <!-- 下区：公式表达式与操作数绑定编辑器 -->
+            <!-- 下区：公式表达式与变量绑定编辑器卡片 -->
             <div class="panel def-editor-panel" id="editorPanel">
               <div class="editor-head">
                 <div class="editor-head-left">
@@ -211,7 +224,7 @@
               </div>
 
               <div class="editor-split" id="editorSplit">
-                <!-- 左侧：带行号与语法高亮的 Python 代码编辑器 + 自定义变量快捷芯片 + 校核输出 -->
+                <!-- 左侧：带行号与语法高亮的 Python 代码编辑器 -->
                 <div class="expr-pane" id="exprPane">
                   <div class="expr-chips-row">
                     <div class="chip-group" id="varChips"></div>
@@ -233,7 +246,7 @@
                   <span class="splitter-label splitter-label-v" data-i18n="col.expr">Python 代码</span>
                 </div>
 
-                <!-- 右侧：自定义变量与 SQLite 单元格绑定表 -->
+                <!-- 右侧：自定义变量与 SQLite 向量绑定表 -->
                 <div class="operands-pane" id="operandsPane">
                   <div class="subbar">
                     <span class="subbar-title" data-i18n="editor.operandsTitle">变量绑定</span>
@@ -265,212 +278,205 @@
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- ================= 视图 2：实时监视工作台 ================= -->
-      <section id="viewMonitor" class="view-pane">
-        <div class="monitor-grid" id="monitorGrid">
-          <!-- 左区：监视主表 -->
-          <div class="panel monitor-list-panel" id="monListPanel">
-            <div class="toolbar">
-              <div class="toolbar-group">
-                <select id="monTypeFilter" class="select-compact"></select>
-                <select id="monAppFilter" class="select-compact"></select>
-                <select id="monStatusFilter" class="select-compact">
-                  <option value="all" data-i18n="filter.allStatus">全部状态</option>
-                  <option value="ok" data-i18n="status.ok">正常</option>
-                  <option value="written" data-i18n="filter.written">仅已回写</option>
-                  <option value="error" data-i18n="status.error">异常</option>
-                  <option value="idle" data-i18n="status.idle">待运行</option>
-                  <option value="disabled" data-i18n="status.disabled">已禁用</option>
-                </select>
-                <input type="search" id="monSearchInput" class="input-compact input-search" data-i18n-placeholder="def.searchPlaceholder" placeholder="编码 / 名称 / 表达式..." />
+        <!-- ================= 视图 2：实时监视工作台 ================= -->
+        <section id="viewMonitor" class="view-pane">
+          <div class="monitor-grid" id="monitorGrid">
+            <!-- 左区：监视主表 -->
+            <div class="panel monitor-list-panel" id="monListPanel">
+              <div class="toolbar">
+                <div class="toolbar-group">
+                  <select id="monTypeFilter" class="select-compact"></select>
+                  <select id="monAppFilter" class="select-compact"></select>
+                  <select id="monStatusFilter" class="select-compact">
+                    <option value="all" data-i18n="filter.allStatus">全部状态</option>
+                    <option value="ok" data-i18n="status.ok">正常</option>
+                    <option value="written" data-i18n="filter.written">仅已回写</option>
+                    <option value="error" data-i18n="status.error">异常</option>
+                    <option value="idle" data-i18n="status.idle">待运行</option>
+                    <option value="disabled" data-i18n="status.disabled">已禁用</option>
+                  </select>
+                  <input type="search" id="monSearchInput" class="input-compact input-search" data-i18n-placeholder="def.searchPlaceholder" placeholder="编码 / 名称 / 表达式..." />
+                </div>
+                <div class="toolbar-group">
+                  <select id="pollIntervalSelect" class="select-compact" aria-label="Poll Interval">
+                    <option value="sse" selected data-i18n="monitor.sse">实时流</option>
+                    <option value="1000">1 s</option>
+                    <option value="2000">2 s</option>
+                    <option value="5000">5 s</option>
+                    <option value="10000">10 s</option>
+                    <option value="0" data-i18n="monitor.manual">手动</option>
+                  </select>
+                  <button type="button" id="btnMonRefresh" class="btn btn-compact" data-i18n="action.refresh">刷新</button>
+                  <button type="button" id="btnClearHistory" class="btn btn-compact btn-danger-ghost" data-i18n="action.clearHistory">清空历史</button>
+                </div>
               </div>
-              <div class="toolbar-group">
-                <select id="pollIntervalSelect" class="select-compact" aria-label="Poll Interval">
-                  <option value="sse" selected data-i18n="monitor.sse">实时流</option>
-                  <option value="1000">1 s</option>
-                  <option value="2000">2 s</option>
-                  <option value="5000">5 s</option>
-                  <option value="10000">10 s</option>
-                  <option value="0" data-i18n="monitor.manual">手动</option>
-                </select>
-                <button type="button" id="btnMonRefresh" class="btn btn-compact" data-i18n="action.refresh">刷新</button>
-                <button type="button" id="btnClearHistory" class="btn btn-compact btn-danger-ghost" data-i18n="action.clearHistory">清空历史</button>
-              </div>
-            </div>
 
-            <div class="table-wrap">
-              <table class="grid-table" id="monitorTable">
-                <thead>
-                  <tr>
-                    <th class="col-st sortable" data-sort-mon="status" data-i18n="col.status">状态</th>
-                    <th class="col-code sortable" data-sort-mon="code" data-i18n="col.code">英文标识</th>
-                    <th class="col-name sortable" data-sort-mon="name" data-i18n="col.name">公式名称</th>
-                    <th class="col-app" data-i18n="col.app">应用</th>
-                    <th class="col-period num" data-i18n="col.period">周期 (s)</th>
-                    <th class="col-num num" data-i18n="col.prevVal">原值</th>
-                    <th class="col-num num" data-i18n="col.currVal">计算值</th>
-                    <th class="col-num num" data-i18n="col.delta">变化量</th>
-                    <th class="col-ms num sortable" data-sort-mon="duration_ms" data-i18n="col.duration">耗时 (ms)</th>
-                    <th class="col-time num sortable" data-sort-mon="last_run_at" data-i18n="col.lastRun">上次执行</th>
-                    <th class="col-act" data-i18n="col.actions">操作</th>
-                  </tr>
-                </thead>
-                <tbody id="monitorBody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- 竖向分割条：监视主表 <-> 实时检视器 -->
-          <div class="splitter splitter-v" id="splitMonMain" data-splitter="monMain" role="separator" aria-orientation="vertical" data-i18n-title="splitter.dragHint">
-            <button type="button" class="splitter-toggle" data-splitter-toggle="monMain" data-i18n-title="splitter.togglePanel" aria-label="Toggle">›</button>
-            <span class="splitter-label splitter-label-v" data-i18n="monitor.inspector">实时检视</span>
-          </div>
-
-          <!-- 右区：选中公式实时检视器（趋势曲线 + 操作数快照 / 执行日志） -->
-          <div class="panel monitor-detail-panel" id="monDetailPanel">
-            <div class="panel-head">
-              <div class="detail-title-wrap">
-                <h2 class="panel-title" id="monDetailTitle">—</h2>
-                <span class="mono-tag" id="monDetailCode"></span>
-                <span class="badge hidden" id="monDetailStatus"></span>
-              </div>
-              <div class="panel-actions">
-                <button type="button" id="btnMonPreview" class="btn btn-xs" data-i18n="action.preview">试算</button>
-                <button type="button" id="btnMonCalc" class="btn btn-xs btn-primary" data-i18n="action.calcWrite">驱动写回</button>
-                <button type="button" id="btnMonLocateDef" class="btn btn-xs" data-i18n="action.edit">编辑</button>
+              <div class="table-wrap">
+                <table class="grid-table" id="monitorTable">
+                  <thead>
+                    <tr>
+                      <th class="col-st sortable" data-sort-mon="status" data-i18n="col.status">状态</th>
+                      <th class="col-code sortable" data-sort-mon="code" data-i18n="col.code">英文标识</th>
+                      <th class="col-name sortable" data-sort-mon="name" data-i18n="col.name">公式名称</th>
+                      <th class="col-app" data-i18n="col.app">应用</th>
+                      <th class="col-period num" data-i18n="col.period">周期 (s)</th>
+                      <th class="col-num num" data-i18n="col.prevVal">原值</th>
+                      <th class="col-num num" data-i18n="col.currVal">计算值</th>
+                      <th class="col-num num" data-i18n="col.delta">变化量</th>
+                      <th class="col-ms num sortable" data-sort-mon="duration_ms" data-i18n="col.duration">耗时 (ms)</th>
+                      <th class="col-time num sortable" data-sort-mon="last_run_at" data-i18n="col.lastRun">上次执行</th>
+                      <th class="col-act" data-i18n="col.actions">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="monitorBody"></tbody>
+                </table>
               </div>
             </div>
 
-            <div class="mon-expr-bar">
-              <code id="monDetailExpr">—</code>
-              <span id="monDetailErr" class="mon-err-text"></span>
+            <!-- 竖向分割条：监视主表 <-> 实时检视器 -->
+            <div class="splitter splitter-v" id="splitMonMain" data-splitter="monMain" role="separator" aria-orientation="vertical" data-i18n-title="splitter.dragHint">
+              <button type="button" class="splitter-toggle" data-splitter-toggle="monMain" data-i18n-title="splitter.togglePanel" aria-label="Toggle">›</button>
+              <span class="splitter-label splitter-label-v" data-i18n="monitor.inspector">实时检视</span>
             </div>
 
-            <div class="monitor-detail-body" id="monDetailBody">
-              <!-- Canvas 2D 趋势图 -->
-              <div class="chart-section" id="monChartSection">
-                <div class="subbar">
-                  <div class="chart-controls">
-                    <span class="subbar-title" data-i18n="monitor.trendTitle">输出趋势</span>
-                    <select id="trendVarSelect" class="select-xs" aria-label="Trend Variable"></select>
-                    <select id="trendAggSelect" class="select-xs" aria-label="Trend Aggregate">
-                      <option value="first">[0]</option>
-                      <option value="avg" data-i18n="agg.avg">均值</option>
-                      <option value="max" data-i18n="agg.max">最大</option>
-                      <option value="min" data-i18n="agg.min">最小</option>
-                      <option value="sum" data-i18n="agg.sum">求和</option>
-                    </select>
+            <!-- 右区：选中公式实时检视器 -->
+            <div class="panel monitor-detail-panel" id="monDetailPanel">
+              <div class="panel-head">
+                <div class="detail-title-wrap">
+                  <h2 class="panel-title" id="monDetailTitle">—</h2>
+                  <span class="mono-tag" id="monDetailCode"></span>
+                  <span class="badge hidden" id="monDetailStatus"></span>
+                </div>
+                <div class="panel-actions">
+                  <button type="button" id="btnMonPreview" class="btn btn-xs" data-i18n="action.preview">试算</button>
+                  <button type="button" id="btnMonCalc" class="btn btn-xs btn-primary" data-i18n="action.calcWrite">驱动写回</button>
+                  <button type="button" id="btnMonLocateDef" class="btn btn-xs" data-i18n="action.edit">编辑</button>
+                </div>
+              </div>
+
+              <div class="mon-expr-bar">
+                <code id="monDetailExpr">—</code>
+                <span id="monDetailErr" class="mon-err-text"></span>
+              </div>
+
+              <div class="monitor-detail-body" id="monDetailBody">
+                <!-- Canvas 2D 趋势图 -->
+                <div class="chart-section" id="monChartSection">
+                  <div class="subbar">
+                    <div class="chart-controls">
+                      <span class="subbar-title" data-i18n="monitor.trendTitle">输出趋势</span>
+                      <select id="trendVarSelect" class="select-xs" aria-label="Trend Variable"></select>
+                      <select id="trendAggSelect" class="select-xs" aria-label="Trend Aggregate">
+                        <option value="first">[0]</option>
+                        <option value="avg" data-i18n="agg.avg">均值</option>
+                        <option value="max" data-i18n="agg.max">最大</option>
+                        <option value="min" data-i18n="agg.min">最小</option>
+                        <option value="sum" data-i18n="agg.sum">求和</option>
+                      </select>
+                    </div>
+                    <span class="chart-meta mono" id="chartMeta">—</span>
                   </div>
-                  <span class="chart-meta mono" id="chartMeta">—</span>
+                  <div class="chart-wrap">
+                    <canvas id="trendCanvas"></canvas>
+                  </div>
                 </div>
-                <div class="chart-wrap">
-                  <canvas id="trendCanvas"></canvas>
-                </div>
-              </div>
 
-              <!-- 横向分割条：趋势图 <-> 快照/日志 -->
-              <div class="splitter splitter-h splitter-inner" id="splitMonDetail" data-splitter="monDetail" role="separator" aria-orientation="horizontal" data-i18n-title="splitter.dragHint">
-                <button type="button" class="splitter-toggle" data-splitter-toggle="monDetail" data-i18n-title="splitter.togglePanel" aria-label="Toggle">▴</button>
-                <span class="splitter-label splitter-label-h" data-i18n="monitor.trendTitle">输出趋势</span>
-              </div>
-
-              <!-- 下半区：变量实时快照 / 最近执行日志 单行切换 -->
-              <div class="mon-tabs-section" id="monTabsSection">
-              <div class="subbar">
-                <div class="subtabs">
-                  <button type="button" class="subtab is-active" data-subtab="operands" data-i18n="monitor.tabOperands">变量快照</button>
-                  <button type="button" class="subtab" data-subtab="logs" data-i18n="monitor.tabLogs">执行日志</button>
+                <!-- 横向分割条：趋势图 <-> 快照/日志 -->
+                <div class="splitter splitter-h splitter-inner" id="splitMonDetail" data-splitter="monDetail" role="separator" aria-orientation="horizontal" data-i18n-title="splitter.dragHint">
+                  <button type="button" class="splitter-toggle" data-splitter-toggle="monDetail" data-i18n-title="splitter.togglePanel" aria-label="Toggle">▴</button>
+                  <span class="splitter-label splitter-label-h" data-i18n="monitor.trendTitle">输出趋势</span>
                 </div>
-                <span class="mono-muted" id="monSubMeta">—</span>
-              </div>
-              <div class="table-wrap" id="monOperandsWrap">
-                <table class="grid-table">
-                  <thead>
-                    <tr>
-                      <th class="col-var" data-i18n="col.varName">变量名</th>
-                      <th class="col-role" data-i18n="col.role">角色</th>
-                      <th data-i18n="col.source">数据源定位</th>
-                      <th class="col-num num" data-i18n="col.beforeVal">执行前</th>
-                      <th class="col-num num" data-i18n="col.afterVal">执行后</th>
-                      <th class="col-st" data-i18n="col.status">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody id="monOperandsBody"></tbody>
-                </table>
-              </div>
-              <div class="table-wrap hidden" id="monLogsWrap">
-                <table class="grid-table">
-                  <thead>
-                    <tr>
-                      <th class="col-time num" data-i18n="col.time">时间</th>
-                      <th class="col-st" data-i18n="col.status">状态</th>
-                      <th class="col-num num" data-i18n="col.currVal">输出值</th>
-                      <th class="col-ms num" data-i18n="col.duration">耗时 (ms)</th>
-                      <th data-i18n="col.message">信息</th>
-                    </tr>
-                  </thead>
-                  <tbody id="monLogsBody"></tbody>
-                </table>
-              </div>
+
+                <!-- 下半区：变量实时快照 / 最近执行日志 -->
+                <div class="mon-tabs-section" id="monTabsSection">
+                  <div class="subbar">
+                    <div class="subtabs type-tabs">
+                      <button type="button" class="subtab is-active" data-subtab="operands" data-i18n="monitor.tabOperands">变量快照</button>
+                      <button type="button" class="subtab" data-subtab="logs" data-i18n="monitor.tabLogs">执行日志</button>
+                    </div>
+                    <span class="mono-muted" id="monSubMeta">—</span>
+                  </div>
+                  <div class="table-wrap" id="monOperandsWrap">
+                    <table class="grid-table">
+                      <thead>
+                        <tr>
+                          <th class="col-var" data-i18n="col.varName">变量名</th>
+                          <th class="col-role" data-i18n="col.role">角色</th>
+                          <th data-i18n="col.source">数据源定位</th>
+                          <th class="col-num num" data-i18n="col.beforeVal">执行前</th>
+                          <th class="col-num num" data-i18n="col.afterVal">执行后</th>
+                          <th class="col-st" data-i18n="col.status">状态</th>
+                        </tr>
+                      </thead>
+                      <tbody id="monOperandsBody"></tbody>
+                    </table>
+                  </div>
+                  <div class="table-wrap hidden" id="monLogsWrap">
+                    <table class="grid-table">
+                      <thead>
+                        <tr>
+                          <th class="col-time" data-i18n="col.time">时间</th>
+                          <th class="col-st" data-i18n="col.status">状态</th>
+                          <th class="col-num num" data-i18n="col.currVal">计算值</th>
+                          <th class="col-ms num" data-i18n="col.duration">耗时</th>
+                          <th data-i18n="col.message">信息</th>
+                        </tr>
+                      </thead>
+                      <tbody id="monLogsBody"></tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
-    </main>
+        </section>
+      </main>
+    </div>
   </div>
 
-  <!-- ================= 模态弹窗 1：多级目录 SQLite 单元格拾取器 ================= -->
+  <!-- ================= 模态弹窗 1：多级目录 SQLite 数据向量拾取器 ================= -->
   <div id="pickerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal modal-xl">
       <div class="modal-head">
-        <div class="modal-title-group">
-          <h3 class="modal-title" id="pickerModalTitle" data-i18n="picker.title">选择 SQLite 数据单元格</h3>
-          <span class="mono-tag" id="pickerTargetSlot">y</span>
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="picker.title">选择 SQLite 数据向量</h3>
+          <span class="mono-tag" id="pickerTargetSlot"></span>
         </div>
-        <button type="button" class="icon-btn" id="btnClosePicker" aria-label="Close">✕</button>
+        <button type="button" class="icon-btn" id="btnClosePicker">✕</button>
       </div>
       <div class="picker-body">
-        <!-- 左栏：工作区多级目录树 -->
-        <div class="picker-col picker-tree-col">
+        <div class="picker-col picker-db-col">
           <div class="picker-col-head">
             <input type="search" id="pickerDbSearch" class="input-compact" data-i18n-placeholder="picker.searchDb" placeholder="筛选目录或 .db..." />
-            <label class="inline-check compact-check">
+            <label class="inline-check">
               <input type="checkbox" id="chkPickerHidden" />
               <span data-i18n="picker.hidden">隐藏库</span>
             </label>
           </div>
           <div id="pickerDbTree" class="picker-scroll"></div>
         </div>
-
-        <!-- 中栏：选中库内表清单 -->
-        <div class="picker-col picker-tables-col">
+        <div class="picker-col picker-table-col">
           <div class="picker-col-head">
             <input type="search" id="pickerTableSearch" class="input-compact" data-i18n-placeholder="picker.searchTable" placeholder="筛选表名..." />
           </div>
           <div id="pickerTableList" class="picker-scroll"></div>
         </div>
-
-        <!-- 右栏：表数据分页浏览，支持勾选 0/1/多行或全表构成向量 -->
         <div class="picker-col picker-rows-col">
           <div class="picker-col-head picker-rows-head">
-            <div class="toolbar-group">
-              <input type="search" id="pickerRowSearch" class="input-compact input-search" data-i18n-placeholder="picker.searchRow" placeholder="搜索行记录..." />
-              <select id="pickerColSelect" class="select-compact" aria-label="Column"></select>
-              <button type="button" id="btnPickerAllRows" class="btn btn-xs" data-i18n="picker.allRows">全部行 (*)</button>
-              <button type="button" id="btnPickerEmptyRows" class="btn btn-xs" data-i18n="picker.emptyRows">空向量 []</button>
-            </div>
+            <select id="pickerColSelect" class="select-compact" aria-label="Column"></select>
+            <button type="button" id="btnPickerAllRows" class="btn btn-xs" data-i18n="picker.allRows">全部行 (*)</button>
+            <button type="button" id="btnPickerEmptyRows" class="btn btn-xs" data-i18n="picker.emptyRows">空向量 []</button>
+            <input type="search" id="pickerRowSearch" class="input-compact" data-i18n-placeholder="picker.searchRow" placeholder="搜索行记录..." />
             <div class="pager">
               <button type="button" id="btnPickerPrev" class="btn btn-xs">‹</button>
               <span id="pickerPageInfo" class="mono">1 / 1</span>
               <button type="button" id="btnPickerNext" class="btn btn-xs">›</button>
             </div>
           </div>
-          <div class="table-wrap picker-table-wrap">
-            <table class="grid-table picker-grid" id="pickerDataTable">
+          <div class="table-wrap">
+            <table class="grid-table picker-grid">
               <thead id="pickerDataHead"></thead>
               <tbody id="pickerDataBody"></tbody>
             </table>
@@ -487,14 +493,14 @@
     </div>
   </div>
 
-  <!-- ================= 模态弹窗 2：分类新建/重命名 ================= -->
+  <!-- ================= 模态弹窗 2：新建 / 编辑公式分类 ================= -->
   <div id="typeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal modal-sm">
       <div class="modal-head">
         <h3 class="modal-title" id="typeModalTitle" data-i18n="tree.newType">新建分类</h3>
         <button type="button" class="icon-btn" id="btnCloseTypeModal">✕</button>
       </div>
-      <div class="modal-body form-stack">
+      <div class="modal-body">
         <label class="field-row">
           <span class="field-label" data-i18n="type.name">分类名称</span>
           <input type="text" id="typeNameInput" class="input-compact" />
@@ -620,7 +626,7 @@
             <span data-i18n="filter.enabled">已启用</span>
           </label>
           <button type="button" id="btnRefreshDeps" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
-          <button type="button" class="icon-btn" id="btnCloseDeps">✕</button>
+          <button type="button" id="btnCloseDeps" class="icon-btn">✕</button>
         </div>
       </div>
       <div class="deps-body">
@@ -639,7 +645,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261127-7"></script>
-  <script src="/static/app.js?v=20261127-7"></script>
+  <script src="/static/i18n.js?v=20261127-8"></script>
+  <script src="/static/app.js?v=20261127-8"></script>
 </body>
 </html>

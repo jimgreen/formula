@@ -225,28 +225,58 @@ function closeConfirm() {
   $("#confirmModal").classList.add("hidden");
 }
 
-/* ---------------- 主题与语言 ---------------- */
+/* ---------------- 主题与语言（完整同步 SCADA 14 套官方主题） ---------------- */
+
+const SCADA_THEMES = [
+  "minimalist-light",
+  "arctic-frost",
+  "warm-paper",
+  "slate-daylight",
+  "bento-grid",
+  "editorial",
+  "precision-dark",
+  "ocean-slate",
+  "nord-dark",
+  "industrial-amber",
+  "glassmorphism",
+  "sci-fi-cyan",
+  "sci-fi-purple",
+  "sci-fi-matrix",
+];
+
+const SCADA_DARK_THEMES = new Set([
+  "precision-dark",
+  "ocean-slate",
+  "nord-dark",
+  "industrial-amber",
+  "glassmorphism",
+  "sci-fi-cyan",
+  "sci-fi-purple",
+  "sci-fi-matrix",
+]);
 
 function applyTheme(themeName) {
-  const valid = [
-    "slate-daylight",
-    "minimalist-light",
-    "precision-dark",
-    "ocean-slate",
-    "sci-fi-cyan",
-    "nord-dark",
-  ];
-  const chosen = valid.includes(themeName) ? themeName : "slate-daylight";
+  const chosen = SCADA_THEMES.includes(themeName) ? themeName : "minimalist-light";
+  const scheme = SCADA_DARK_THEMES.has(chosen) ? "dark" : "light";
   document.documentElement.setAttribute("data-theme", chosen);
+  document.documentElement.setAttribute("data-color-scheme", scheme);
+  localStorage.setItem("scada_ui_theme", chosen);
   localStorage.setItem("formula_theme", chosen);
-  $("#themeSelect").value = chosen;
+  const sel = $("#themeSelect");
+  if (sel) sel.value = chosen;
   drawTrendChart();
+  if (!$("#depsModal").classList.contains("hidden") && state.depsData) {
+    renderDepsSvg(state.depsData);
+  }
 }
 
 function switchView(viewName, pushHistory = true) {
   state.view = viewName === "monitor" ? "monitor" : "definitions";
   $$(".mode-tab").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.view === state.view);
+    const active = btn.dataset.view === state.view;
+    btn.classList.toggle("is-active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
   $("#viewDefinitions").classList.toggle("is-active", state.view === "definitions");
   $("#viewMonitor").classList.toggle("is-active", state.view === "monitor");
@@ -2779,12 +2809,14 @@ function bindEvents() {
     }
     const childEl = e.target.closest("[data-tree-fid]");
     if (childEl) {
+      if (state.view !== "definitions") switchView("definitions");
       selectFormula(Number(childEl.dataset.treeFid), true);
       return;
     }
     const allEl = e.target.closest("[data-type-all]");
     if (allEl) {
       state.selectedTypeId = null;
+      if (state.view !== "definitions") switchView("definitions");
       renderTypeTree();
       renderFormulaList();
       return;
@@ -2794,6 +2826,7 @@ function bindEvents() {
       const tid = Number(typeEl.dataset.typeId);
       state.selectedTypeId = tid;
       state.expandedTypes.add(tid);
+      if (state.view !== "definitions") switchView("definitions");
       renderTypeTree();
       renderFormulaList();
     }
@@ -3616,17 +3649,17 @@ function bindEvents() {
 const LAYOUT_STORAGE_KEY = "formula_layout_v1";
 
 const SPLITTER_SPECS = {
-  // 公式定义：左分类树 <-> 右主区（折叠左侧分类树）
+  // SCADA 深色侧边栏 <-> 右侧主工作区（折叠左侧边栏）
   defTree: {
-    container: "#defGrid",
+    container: "#workbenchShell",
     bar: "#splitDefTree",
     axis: "x",
     cssVar: "--def-tree-w",
     collapseSide: "prev", // prev=左侧/上方，next=右侧/下方
     unit: "px",
-    defaultVal: 224,
-    min: 148,
-    maxRatio: 0.45,
+    defaultVal: 204,
+    min: 156,
+    maxRatio: 0.42,
     snapHidePx: 64,
     arrowOpen: "‹",
     arrowClosed: "›",
@@ -3827,7 +3860,10 @@ function initSplitters() {
 /* ---------------- 初始化入口 ---------------- */
 
 async function bootstrap() {
-  const savedTheme = localStorage.getItem("formula_theme") || "slate-daylight";
+  const savedTheme =
+    localStorage.getItem("scada_ui_theme") ||
+    localStorage.getItem("formula_theme") ||
+    "minimalist-light";
   applyTheme(savedTheme);
   $("#langSelect").value = I18N.lang;
   I18N.apply();
