@@ -4637,14 +4637,14 @@ body.view-dashboard .workbench-content {
     radial-gradient(ellipse 42% 36% at 32% 40%, var(--aurora-a), transparent 72%),
     radial-gradient(ellipse 40% 34% at 68% 58%, var(--aurora-b), transparent 72%),
     radial-gradient(ellipse 36% 32% at 52% 28%, var(--aurora-c), transparent 74%);
-  filter: blur(26px);
-  opacity: 0.78;
+  filter: blur(28px);
+  opacity: 0.52;
   animation: auroraBreathe 14s ease-in-out infinite alternate;
 }
 
 @keyframes auroraBreathe {
-  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); opacity: 0.68; }
-  100% { transform: translate3d(1.5%, 1.2%, 0) scale(1.06); opacity: 0.92; }
+  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); opacity: 0.44; }
+  100% { transform: translate3d(1.5%, 1.2%, 0) scale(1.05); opacity: 0.62; }
 }
 
 /* 柔光 KPI 卡 & 节点玉片 */
@@ -4710,31 +4710,48 @@ body.view-dashboard .workbench-content {
   color: var(--accent);
 }
 
-/* 中央核心 HUD：告别硬切角八边形，升级为流光琉璃软圆角仙环核心 */
+/* 中央核心 HUD：镂空 1.5px 渐变细边 + 温润深邃琉璃内核（彻底杜绝透光发白刺眼） */
 .hero-center-hud {
-  padding: 1.5px;
+  padding: 0;
   clip-path: none;
-  border-radius: 26px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 52%, var(--ok) 100%);
+  border-radius: 24px;
+  background: transparent;
   filter: none;
   box-shadow:
-    0 18px 46px rgba(6, 10, 32, 0.34),
-    0 0 42px var(--accent-ring),
-    0 0 72px var(--aurora-b);
+    0 16px 40px rgba(5, 8, 26, 0.36),
+    0 0 28px var(--accent-soft);
+}
+
+.hero-center-hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 24px;
+  padding: 1.5px;
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 52%, var(--ok) 100%);
+  opacity: 0.68;
+  pointer-events: none;
+  z-index: 2;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
 }
 
 .hud-frame {
+  position: relative;
+  z-index: 1;
   clip-path: none;
-  border-radius: 24.5px;
+  border-radius: 24px;
   padding: 18px 24px;
   background: var(--bg-surface);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
   box-shadow: inset 0 1px 0 var(--glass-highlight);
 }
 
 [data-color-scheme="dark"] .hud-frame {
-  background: radial-gradient(circle at 26% 24%, rgba(196, 181, 253, 0.14), var(--bg-surface) 68%);
+  background: linear-gradient(160deg, rgba(22, 31, 62, 0.86) 0%, rgba(12, 18, 40, 0.92) 100%);
 }
 
 .hud-grad-start {
