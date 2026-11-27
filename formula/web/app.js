@@ -236,47 +236,189 @@ function closeConfirm() {
 
 /* ---------------- 主题与语言（完整同步 SCADA 14 套官方主题） ---------------- */
 
-const SCADA_THEMES = [
-  "celestial-aurora",
-  "ethereal-mist",
-  "minimalist-light",
-  "arctic-frost",
-  "warm-paper",
-  "slate-daylight",
-  "bento-grid",
-  "editorial",
-  "precision-dark",
-  "ocean-slate",
-  "nord-dark",
-  "industrial-amber",
-  "glassmorphism",
-  "sci-fi-cyan",
-  "sci-fi-purple",
-  "sci-fi-matrix",
+const THEME_CATALOG = [
+  { id: "celestial-aurora", key: "theme.celestialAurora", dark: true, swatch: "linear-gradient(135deg,#0B1024 30%,#7DD3FC 65%,#C4B5FD 100%)" },
+  { id: "precision-dark", key: "theme.precisionDark", dark: true, swatch: "linear-gradient(135deg,#0D1117 45%,#38BDF8 100%)" },
+  { id: "ocean-slate", key: "theme.oceanSlate", dark: true, swatch: "linear-gradient(135deg,#0B192C 45%,#38BDF8 100%)" },
+  { id: "nord-dark", key: "theme.nordDark", dark: true, swatch: "linear-gradient(135deg,#2E3440 45%,#88C0D0 100%)" },
+  { id: "industrial-amber", key: "theme.industrialAmber", dark: true, swatch: "linear-gradient(135deg,#181512 45%,#F59E0B 100%)" },
+  { id: "glassmorphism", key: "theme.glassmorphism", dark: true, swatch: "linear-gradient(135deg,#0F172A 40%,#60A5FA 100%)" },
+  { id: "sci-fi-cyan", key: "theme.sciFiCyan", dark: true, swatch: "linear-gradient(135deg,#040812 40%,#00E5FF 100%)" },
+  { id: "sci-fi-purple", key: "theme.sciFiPurple", dark: true, swatch: "linear-gradient(135deg,#090614 40%,#C084FC 100%)" },
+  { id: "sci-fi-matrix", key: "theme.sciFiMatrix", dark: true, swatch: "linear-gradient(135deg,#040D08 40%,#00E676 100%)" },
+  { id: "ethereal-mist", key: "theme.etherealMist", dark: false, swatch: "linear-gradient(135deg,#F1F5FF 35%,#4F7CFF 75%,#9B7BFF 100%)" },
+  { id: "minimalist-light", key: "theme.minimalistLight", dark: false, swatch: "linear-gradient(135deg,#F4F6F8 45%,#2563EB 100%)" },
+  { id: "arctic-frost", key: "theme.arcticFrost", dark: false, swatch: "linear-gradient(135deg,#F0F6FB 45%,#0284C7 100%)" },
+  { id: "warm-paper", key: "theme.warmPaper", dark: false, swatch: "linear-gradient(135deg,#F6F2E9 45%,#15803D 100%)" },
+  { id: "slate-daylight", key: "theme.slateDaylight", dark: false, swatch: "linear-gradient(135deg,#EDF1F5 45%,#1D4ED8 100%)" },
+  { id: "bento-grid", key: "theme.bentoGrid", dark: false, swatch: "linear-gradient(135deg,#F5F5F7 45%,#0071E3 100%)" },
+  { id: "editorial", key: "theme.editorial", dark: false, swatch: "linear-gradient(135deg,#FAF9F6 45%,#B45309 100%)" },
 ];
 
-const SCADA_DARK_THEMES = new Set([
-  "celestial-aurora",
-  "precision-dark",
-  "ocean-slate",
-  "nord-dark",
-  "industrial-amber",
-  "glassmorphism",
-  "sci-fi-cyan",
-  "sci-fi-purple",
-  "sci-fi-matrix",
-]);
+const SCADA_THEMES = THEME_CATALOG.map((t) => t.id);
+const SCADA_DARK_THEMES = new Set(THEME_CATALOG.filter((t) => t.dark).map((t) => t.id));
+
+const prefsUiState = {
+  currentTheme: "celestial-aurora",
+  expandedGroups: new Set(["dark"]),
+  activePopId: "",
+  activeAnchor: null,
+};
+
+function updatePrefsButtonTitle() {
+  const btn = $("#btnPrefs");
+  if (!btn) return;
+  const meta = THEME_CATALOG.find((t) => t.id === prefsUiState.currentTheme);
+  const themeName = meta ? I18N.t(meta.key) : prefsUiState.currentTheme;
+  const langMap = { "zh-CN": "中文", "en-US": "EN", "ru-RU": "RU" };
+  btn.title = `${I18N.t("prefs.title")} · ${themeName} · ${langMap[I18N.lang] || I18N.lang}`;
+}
+
+function renderPrefsPopover() {
+  const list = $("#prefsThemeList");
+  if (!list) return;
+  $$("#prefsPopover [data-set-lang]").forEach((b) => {
+    b.classList.toggle("is-active", b.dataset.setLang === I18N.lang);
+  });
+
+  const renderGroup = (grpId, titleKey, items) => {
+    const open = prefsUiState.expandedGroups.has(grpId);
+    let html = `
+      <button type="button" class="prefs-group-head" data-prefs-group="${grpId}">
+        <span class="pop-caret">${open ? "▾" : "▸"}</span>
+        <span class="pop-label">${escHtml(I18N.t(titleKey))}</span>
+        <span class="pop-meta">${items.length}</span>
+      </button>`;
+    if (open) {
+      html += items
+        .map((t) => {
+          const active = t.id === prefsUiState.currentTheme;
+          return `
+            <button type="button" class="prefs-theme-item ${active ? "is-active" : ""}" data-set-theme="${escHtml(t.id)}">
+              <span class="theme-swatch" style="background:${t.swatch}"></span>
+              <span class="prefs-theme-name">${escHtml(I18N.t(t.key))}</span>
+            </button>`;
+        })
+        .join("");
+    }
+    return html;
+  };
+
+  const darkItems = THEME_CATALOG.filter((t) => t.dark);
+  const lightItems = THEME_CATALOG.filter((t) => !t.dark);
+  list.innerHTML =
+    renderGroup("dark", "prefs.darkGroup", darkItems) +
+    renderGroup("light", "prefs.lightGroup", lightItems);
+}
+
+function closeMergedPopovers() {
+  ["#prefsPopover", "#defFilterPopover", "#monFilterPopover"].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.classList.add("hidden");
+  });
+  ["#btnPrefs", "#btnDefFilter", "#btnMonFilter"].forEach((sel) => {
+    const b = $(sel);
+    if (b) b.setAttribute("aria-expanded", "false");
+  });
+  prefsUiState.activePopId = "";
+  prefsUiState.activeAnchor = null;
+}
+
+function positionMergedPopover(popEl, anchorEl) {
+  if (!popEl || !anchorEl) return;
+  const r = anchorEl.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const popW = popEl.offsetWidth || 248;
+  const popH = Math.min(popEl.offsetHeight || 260, Math.round(vh * 0.6));
+  // 右对齐或左对齐，确保不越出屏幕
+  let left = r.left + popW <= vw - 10 ? r.left : Math.max(10, r.right - popW);
+  if (left < 10) left = 10;
+  let top = r.bottom + 6;
+  if (top + popH > vh - 10 && r.top > popH + 16) {
+    top = r.top - popH - 6;
+  }
+  popEl.style.left = `${Math.round(left)}px`;
+  popEl.style.top = `${Math.round(Math.max(10, top))}px`;
+}
+
+function toggleMergedPopover(popId, anchorEl) {
+  const pop = $(popId);
+  if (!pop || !anchorEl) return;
+  const wasOpen = !pop.classList.contains("hidden");
+  closeCellPopover();
+  closeMergedPopovers();
+  if (wasOpen) return;
+
+  if (popId === "#prefsPopover") {
+    const isDark = SCADA_DARK_THEMES.has(prefsUiState.currentTheme);
+    prefsUiState.expandedGroups = new Set([isDark ? "dark" : "light"]);
+    renderPrefsPopover();
+  }
+  pop.classList.remove("hidden");
+  anchorEl.setAttribute("aria-expanded", "true");
+  prefsUiState.activePopId = popId;
+  prefsUiState.activeAnchor = anchorEl;
+  positionMergedPopover(pop, anchorEl);
+}
+
+function updateFilterBadges() {
+  // 公式定义页筛选计数
+  const defApp = $("#defAppFilter") ? $("#defAppFilter").value : "";
+  const defEn = $("#defEnableFilter") ? $("#defEnableFilter").value : "all";
+  const defCnt = (defApp ? 1 : 0) + (defEn && defEn !== "all" ? 1 : 0);
+  const defBtn = $("#btnDefFilter");
+  const defBadge = $("#defFilterBadge");
+  if (defBtn && defBadge) {
+    defBtn.classList.toggle("has-filters", defCnt > 0);
+    defBadge.textContent = String(defCnt);
+    defBadge.classList.toggle("hidden", defCnt === 0);
+  }
+
+  // 实时监视页筛选计数
+  const monType = $("#monTypeFilter") ? $("#monTypeFilter").value : "";
+  const monApp = $("#monAppFilter") ? $("#monAppFilter").value : "";
+  const monSt = $("#monStatusFilter") ? $("#monStatusFilter").value : "all";
+  const monCnt = (monType ? 1 : 0) + (monApp ? 1 : 0) + (monSt && monSt !== "all" ? 1 : 0);
+  const monBtn = $("#btnMonFilter");
+  const monBadge = $("#monFilterBadge");
+  if (monBtn && monBadge) {
+    monBtn.classList.toggle("has-filters", monCnt > 0);
+    monBadge.textContent = String(monCnt);
+    monBadge.classList.toggle("hidden", monCnt === 0);
+  }
+}
+
+function applyLanguage(lang) {
+  I18N.setLang(lang);
+  applySidebarModeUi();
+  updatePrefsButtonTitle();
+  renderPrefsPopover();
+  renderAppFilters();
+  renderTypeFilters();
+  renderTypeTree();
+  renderFormulaList();
+  renderEditor();
+  renderMonitorTable();
+  if (state.dashboardData) renderDashboard(state.dashboardData);
+  updateSchedulerUi(state.monitorData.scheduler || state.meta.scheduler);
+  updateFilterBadges();
+  drawTrendChart();
+}
 
 function applyTheme(themeName) {
   const chosen = SCADA_THEMES.includes(themeName) ? themeName : "celestial-aurora";
   const scheme = SCADA_DARK_THEMES.has(chosen) ? "dark" : "light";
+  prefsUiState.currentTheme = chosen;
   document.documentElement.setAttribute("data-theme", chosen);
   document.documentElement.setAttribute("data-color-scheme", scheme);
   localStorage.setItem("formula_theme_v2", chosen);
   localStorage.setItem("scada_ui_theme", chosen);
   localStorage.setItem("formula_theme", chosen);
-  const sel = $("#themeSelect");
-  if (sel) sel.value = chosen;
+  updatePrefsButtonTitle();
+  if (!$("#prefsPopover")?.classList.contains("hidden")) {
+    renderPrefsPopover();
+  }
   drawTrendChart();
   if (state.view === "dashboard") {
     requestAnimationFrame(drawHeroFlowLines);
@@ -3385,19 +3527,59 @@ function bindEvents() {
     switchView(resolveViewFromPath(window.location.pathname), false);
   });
 
-  $("#themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
-  $("#langSelect").addEventListener("change", (e) => {
-    I18N.setLang(e.target.value);
-    applySidebarModeUi();
-    renderAppFilters();
-    renderTypeFilters();
-    renderTypeTree();
+  // 顶栏合并「主题与语言」浮层 + 公式定义/实时监视合并筛选浮层
+  $("#btnPrefs").addEventListener("click", (e) => {
+    toggleMergedPopover("#prefsPopover", e.currentTarget);
+  });
+
+  $("#prefsPopover").addEventListener("click", (e) => {
+    const langBtn = e.target.closest("[data-set-lang]");
+    if (langBtn) {
+      applyLanguage(langBtn.dataset.setLang);
+      return;
+    }
+    const grpBtn = e.target.closest("[data-prefs-group]");
+    if (grpBtn) {
+      const g = grpBtn.dataset.prefsGroup;
+      if (prefsUiState.expandedGroups.has(g)) prefsUiState.expandedGroups.delete(g);
+      else prefsUiState.expandedGroups.add(g);
+      renderPrefsPopover();
+      positionMergedPopover($("#prefsPopover"), $("#btnPrefs"));
+      return;
+    }
+    const themeBtn = e.target.closest("[data-set-theme]");
+    if (themeBtn) {
+      applyTheme(themeBtn.dataset.setTheme);
+    }
+  });
+
+  $("#btnDefFilter").addEventListener("click", (e) => {
+    toggleMergedPopover("#defFilterPopover", e.currentTarget);
+  });
+  $("#btnResetDefFilter").addEventListener("click", () => {
+    $("#defAppFilter").value = "";
+    $("#defEnableFilter").value = "all";
+    updateFilterBadges();
     renderFormulaList();
-    renderEditor();
-    renderMonitorTable();
-    if (state.dashboardData) renderDashboard(state.dashboardData);
-    updateSchedulerUi(state.monitorData.scheduler || state.meta.scheduler);
-    drawTrendChart();
+  });
+
+  $("#btnMonFilter").addEventListener("click", (e) => {
+    toggleMergedPopover("#monFilterPopover", e.currentTarget);
+  });
+  $("#btnResetMonFilter").addEventListener("click", () => {
+    $("#monTypeFilter").value = "";
+    $("#monAppFilter").value = "";
+    $("#monStatusFilter").value = "all";
+    updateFilterBadges();
+    refreshMonitor();
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (!prefsUiState.activePopId) return;
+    const pop = $(prefsUiState.activePopId);
+    if (pop && pop.contains(e.target)) return;
+    if (prefsUiState.activeAnchor && prefsUiState.activeAnchor.contains(e.target)) return;
+    closeMergedPopovers();
   });
 
   // 顶栏调度启停 & 全量计算
@@ -3467,6 +3649,7 @@ function bindEvents() {
     if (!node) return;
     const app = node.dataset.dashApp || "";
     $("#monAppFilter").value = app;
+    updateFilterBadges();
     switchView("monitor");
   });
 
@@ -3623,8 +3806,14 @@ function bindEvents() {
   });
 
   // 公式定义表格筛选与工具栏
-  $("#defAppFilter").addEventListener("change", () => renderFormulaList());
-  $("#defEnableFilter").addEventListener("change", () => renderFormulaList());
+  $("#defAppFilter").addEventListener("change", () => {
+    updateFilterBadges();
+    renderFormulaList();
+  });
+  $("#defEnableFilter").addEventListener("change", () => {
+    updateFilterBadges();
+    renderFormulaList();
+  });
   $("#defSearchInput").addEventListener("input", () => renderFormulaList());
   $("#btnAddFormula").addEventListener("click", () => createNewFormula());
 
@@ -4194,9 +4383,18 @@ function bindEvents() {
   });
 
   // 实时监视视图事件
-  $("#monTypeFilter").addEventListener("change", () => refreshMonitor());
-  $("#monAppFilter").addEventListener("change", () => refreshMonitor());
-  $("#monStatusFilter").addEventListener("change", () => refreshMonitor());
+  $("#monTypeFilter").addEventListener("change", () => {
+    updateFilterBadges();
+    refreshMonitor();
+  });
+  $("#monAppFilter").addEventListener("change", () => {
+    updateFilterBadges();
+    refreshMonitor();
+  });
+  $("#monStatusFilter").addEventListener("change", () => {
+    updateFilterBadges();
+    refreshMonitor();
+  });
   $("#monSearchInput").addEventListener("input", () => refreshMonitor());
   $("#btnMonRefresh").addEventListener("click", () => refreshMonitor());
   $("#pollIntervalSelect").addEventListener("change", (e) => {
@@ -4397,6 +4595,9 @@ function bindEvents() {
   });
   window.addEventListener("resize", () => {
     if (popoverState.open) positionCellPopover();
+    if (prefsUiState.activePopId && prefsUiState.activeAnchor) {
+      positionMergedPopover($(prefsUiState.activePopId), prefsUiState.activeAnchor);
+    }
     if (state.view === "monitor") drawTrendChart();
     if (state.view === "dashboard") requestAnimationFrame(drawHeroFlowLines);
   });
@@ -4441,6 +4642,10 @@ function bindEvents() {
     } else if (e.key === "Escape") {
       if (popoverState.open) {
         closeCellPopover();
+        return;
+      }
+      if (prefsUiState.activePopId) {
+        closeMergedPopovers();
         return;
       }
       if (state.picker.open) closePickerModal();
@@ -4904,8 +5109,9 @@ async function bootstrap() {
     localStorage.getItem("formula_theme_v2") ||
     "celestial-aurora";
   applyTheme(savedTheme);
-  $("#langSelect").value = I18N.lang;
   I18N.apply();
+  updatePrefsButtonTitle();
+  updateFilterBadges();
   startLiveClock();
   initHoverSidebar();
   initSplitters();
