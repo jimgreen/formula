@@ -252,7 +252,7 @@ const THEME_CATALOG = [
   { id: "warm-paper", key: "theme.warmPaper", dark: false, swatch: "linear-gradient(135deg,#F6F2E9 45%,#15803D 100%)" },
   { id: "slate-daylight", key: "theme.slateDaylight", dark: false, swatch: "linear-gradient(135deg,#EDF1F5 45%,#1D4ED8 100%)" },
   { id: "bento-grid", key: "theme.bentoGrid", dark: false, swatch: "linear-gradient(135deg,#F5F5F7 45%,#0071E3 100%)" },
-  { id: "editorial", key: "theme.editorial", dark: false, swatch: "linear-gradient(135deg,#FAF9F6 45%,#B45309 100%)" },
+  { id: "editorial", key: "theme.editorial", dark: false, swatch: "linear-gradient(135deg,#FAF9F6 45%,#9F1239 100%)" },
 ];
 
 const SCADA_THEMES = THEME_CATALOG.map((t) => t.id);
@@ -2761,7 +2761,7 @@ function chartThemePalette() {
   const cs = getComputedStyle(document.documentElement);
   const g = (v) => cs.getPropertyValue(v).trim();
   return {
-    bg: g("--bg-surface"),
+    bg: g("--bg-solid") || g("--bg-surface"),
     grid: g("--chart-grid"),
     axis: g("--chart-axis"),
     line: g("--chart-line"),
@@ -3503,7 +3503,7 @@ function renderDepsSvg(data) {
   const danger = cs.getPropertyValue("--danger").trim() || "#DC2626";
   const ok = cs.getPropertyValue("--ok").trim() || "#047857";
   const border = cs.getPropertyValue("--border-color").trim() || "#CBD5E1";
-  const surface = cs.getPropertyValue("--bg-surface").trim() || "#FAFBFD";
+  const surface = cs.getPropertyValue("--bg-solid").trim() || cs.getPropertyValue("--bg-surface").trim() || "#FAFBFD";
   const textP = cs.getPropertyValue("--text-primary").trim() || "#111827";
   const textS = cs.getPropertyValue("--text-secondary").trim() || "#475569";
 
@@ -3524,7 +3524,7 @@ function renderDepsSvg(data) {
       return `
         <path d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"
               fill="none" stroke="${stroke}" stroke-width="1.6" ${dash} marker-end="url(#depArrow)" />
-        <text x="${mx}" y="${my}" text-anchor="middle" font-size="10" fill="${textS}" font-family="JetBrains Mono, Consolas, monospace">${escHtml(e.target)}</text>
+        <text x="${mx}" y="${my}" text-anchor="middle" font-size="11" fill="${textS}" font-family="JetBrains Mono, Consolas, monospace">${escHtml(e.target)}</text>
       `;
     })
     .join("");
@@ -3536,8 +3536,8 @@ function renderDepsSvg(data) {
       return `
         <g class="deps-node" data-jump-fid="${n.id}" transform="translate(${p.x},${p.y})">
           <rect width="${nodeW}" height="${nodeH}" rx="6" fill="${surface}" stroke="${stColor}" stroke-width="1.5" />
-          <text x="10" y="19" font-size="11.5" font-weight="600" fill="${textP}" font-family="JetBrains Mono, Consolas, monospace">${escHtml(n.code.slice(0, 18))}</text>
-          <text x="10" y="36" font-size="10.5" fill="${textS}">${escHtml(n.name.slice(0, 14))} · #${n.compute_order}</text>
+          <text x="10" y="19" font-size="12" font-weight="600" fill="${textP}" font-family="JetBrains Mono, Consolas, monospace">${escHtml(n.code.slice(0, 18))}</text>
+          <text x="10" y="36" font-size="11" fill="${textS}">${escHtml(n.name.slice(0, 14))} · #${n.compute_order}</text>
         </g>
       `;
     })
