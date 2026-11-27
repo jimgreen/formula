@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-13" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-15" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -116,6 +116,9 @@
         <div class="side-section-head">
           <span class="side-title" data-i18n="tree.title">公式分类</span>
           <div class="side-actions">
+            <button type="button" id="btnToggleAllTypes" class="side-icon-btn" data-i18n-title="tree.collapseAll">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="7 8 12 13 17 8"/><polyline points="7 14 12 19 17 14"/></svg>
+            </button>
             <button type="button" id="btnNewType" class="side-icon-btn" data-i18n-title="tree.newType">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
@@ -615,6 +618,12 @@
         <div class="picker-col picker-db-col">
           <div class="picker-col-head">
             <input type="search" id="pickerDbSearch" class="input-compact" data-i18n-placeholder="picker.searchDb" placeholder="筛选目录或 .db..." />
+            <button type="button" id="btnPickerExpandAll" class="icon-btn picker-tree-op" data-i18n-title="tree.expandAll" aria-label="Expand all">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="7 7 12 12 17 7"/><polyline points="7 13 12 18 17 13"/></svg>
+            </button>
+            <button type="button" id="btnPickerCollapseAll" class="icon-btn picker-tree-op" data-i18n-title="tree.collapseAll" aria-label="Collapse all">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="7 11 12 6 17 11"/><polyline points="7 17 12 12 17 17"/></svg>
+            </button>
             <label class="inline-check">
               <input type="checkbox" id="chkPickerHidden" />
               <span data-i18n="picker.hidden">隐藏库</span>
@@ -630,7 +639,10 @@
         </div>
         <div class="picker-col picker-rows-col">
           <div class="picker-col-head picker-rows-head">
-            <select id="pickerColSelect" class="select-compact" aria-label="Column"></select>
+            <button type="button" id="pickerColBtn" class="btn btn-compact picker-col-trigger" aria-label="Column">
+              <span id="pickerColBtnLabel" data-i18n="select.chooseCol">选择字段...</span>
+              <span class="caret" aria-hidden="true">▾</span>
+            </button>
             <button type="button" id="btnPickerAllRows" class="btn btn-xs" data-i18n="picker.allRows">全部行 (*)</button>
             <button type="button" id="btnPickerEmptyRows" class="btn btn-xs" data-i18n="picker.emptyRows">空向量 []</button>
             <input type="search" id="pickerRowSearch" class="input-compact" data-i18n-placeholder="picker.searchRow" placeholder="搜索行记录..." />
@@ -807,10 +819,27 @@
     </div>
   </div>
 
+  <!-- 全局复用：限高可分级折叠浮层选择器（用于多级 SQLite 目录、表、行、字段等） -->
+  <div id="cellPopover" class="cell-popover hidden" role="listbox">
+    <div class="pop-head">
+      <input type="search" id="popSearchInput" class="input-compact pop-search" data-i18n-placeholder="select.searchPlaceholder" placeholder="搜索..." />
+      <div class="pop-head-ops" id="popHeadOps">
+        <button type="button" id="btnPopExpandAll" class="icon-btn pop-op-btn" data-i18n-title="tree.expandAll" aria-label="Expand all">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="7 7 12 12 17 7"/><polyline points="7 13 12 18 17 13"/></svg>
+        </button>
+        <button type="button" id="btnPopCollapseAll" class="icon-btn pop-op-btn" data-i18n-title="tree.collapseAll" aria-label="Collapse all">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="7 11 12 6 17 11"/><polyline points="7 17 12 12 17 17"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="popBody" class="pop-body"></div>
+    <div id="popFoot" class="pop-foot hidden"></div>
+  </div>
+
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261127-13"></script>
-  <script src="/static/app.js?v=20261127-13"></script>
+  <script src="/static/i18n.js?v=20261127-15"></script>
+  <script src="/static/app.js?v=20261127-15"></script>
 </body>
 </html>

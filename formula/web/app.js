@@ -1132,118 +1132,522 @@ function renderEditor() {
   syncCodeEditorView();
 }
 
-function buildDbSelectOptions(selectedDb) {
-  const dbs = state.dbCache.databases || [];
-  const groups = new Map();
-  for (const item of dbs) {
-    const dir = item.dir || "/";
-    if (!groups.has(dir)) groups.set(dir, []);
-    groups.get(dir).push(item);
-  }
-  let html = `<option value="">${escHtml(I18N.t("select.chooseDb"))}</option>`;
-  let found = !selectedDb;
-  for (const [dir, list] of groups.entries()) {
-    html += `<optgroup label="${escHtml(dir)}">`;
-    for (const item of list) {
-      const sel = item.path === selectedDb;
-      if (sel) found = true;
-      html += `<option value="${escHtml(item.path)}" ${sel ? "selected" : ""}>${escHtml(item.name)}</option>`;
+/* ---------------- 通用限高可分级折叠浮层选择器（Cell Popover） ---------------- */
+
+const popoverState = {
+  open: false,
+  kind: "", // "db" | "table" | "row" | "column" | "pickerCol"
+  slot: null,
+  anchorEl: null,
+  expandedDirs: new Set(),
+  expandedGroups: new Set(["numeric"]),
+  dbTree: null,
+};
+
+/** 将扁平数据库列表构造成真正的多级目录树 */
+function buildDbHierarchyTree(databases) {
+  const root = { type: "dir", name: "", path: "", children: [], db_count: 0 };
+  const dirIndex = new Map([["", root]]);
+
+  for (const item of databases || []) {
+    const rawPath = String(item.path || "").replaceAll("\\", "/");
+    const parts = rawPath.split("/").filter(Boolean);
+    if (!parts.length) continue;
+    let curPath = "";
+    let parent = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      curPath = curPath ? `${curPath}/${seg}` : seg;
+      let node = dirIndex.get(curPath);
+      if (!node) {
+        node = { type: "dir", name: seg, path: curPath, children: [], db_count: 0 };
+        dirIndex.set(curPath, node);
+        parent.children.push(node);
+      }
+      parent = node;
     }
-    html += `</optgroup>`;
+    parent.children.push({
+      type: "db",
+      name: item.name || parts[parts.length - 1],
+      path: rawPath,
+      size_bytes: item.size_bytes || 0,
+    });
   }
-  if (selectedDb && !found) {
-    html += `<option value="${escHtml(selectedDb)}" selected>${escHtml(selectedDb)}</option>`;
+
+  function finalize(node) {
+    if (node.type === "db") return 1;
+    let count = 0;
+    for (const c of node.children) count += finalize(c);
+    node.db_count = count;
+    node.children.sort((a, b) => {
+      if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return count;
   }
-  return html;
+  finalize(root);
+  return root;
 }
 
-function buildTableSelectOptions(dbPath, selectedTable) {
-  let html = `<option value="">${escHtml(I18N.t("select.chooseTable"))}</option>`;
+/** 收集目录树全部目录路径（用于一键全部展开） */
+function collectAllDirPaths(node, out = new Set()) {
+  if (!node) return out;
+  if (node.type === "dir" && node.path) out.add(node.path);
+  for (const c of node.children || []) {
+    if (c.type === "dir") collectAllDirPaths(c, out);
+  }
+  return out;
+}
+
+/** 计算默认展开目录：仅展开单分支直通链到首个多分支层（叶子目录默认折叠），并展开已选库所在分支 */
+function collectInitialExpandedDirs(root, selectedDb = "") {
+  const expanded = new Set();
+  if (!root || !root.children) return expanded;
+
+  let cur = root;
+  while (cur && cur.children && cur.children.length === 1 && cur.children[0].type === "dir") {
+    const only = cur.children[0];
+    expanded.add(only.path);
+    cur = only;
+  }
+
+  if (selectedDb) {
+    const parts = String(selectedDb).replaceAll("\\", "/").split("/").filter(Boolean);
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      expanded.add(acc);
+    }
+  }
+  return expanded;
+}
+
+function formatDbShortLabel(dbPath) {
+  if (!dbPath) return "";
+  const parts = String(dbPath).replaceAll("\\", "/").split("/").filter(Boolean);
+  if (parts.length <= 2) return parts.join("/");
+  return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+}
+
+function formatTableCellLabel(dbPath, tableName) {
+  if (!tableName) return "";
   const tables = dbPath ? state.dbCache.tablesByDb[dbPath] || [] : [];
-  let found = !selectedTable;
-  for (const t of tables) {
-    const sel = t.name === selectedTable;
-    if (sel) found = true;
-    const label = t.chn_name && t.chn_name !== t.name ? `${t.name} · ${t.chn_name}` : t.name;
-    html += `<option value="${escHtml(t.name)}" ${sel ? "selected" : ""}>${escHtml(label)} (${t.row_count})</option>`;
-  }
-  if (selectedTable && !found) {
-    html += `<option value="${escHtml(selectedTable)}" selected>${escHtml(selectedTable)}</option>`;
-  }
-  return html;
+  const matched = tables.find((t) => t.name === tableName);
+  if (!matched) return tableName;
+  const chn = matched.chn_name && matched.chn_name !== matched.name ? ` · ${matched.chn_name}` : "";
+  return `${matched.name}${chn}`;
 }
 
-function buildRowSelectOptions(dbPath, tableName, selectedPk) {
-  const norm = normalizeRowSelector(selectedPk);
-  const key = dbPath && tableName ? `${dbPath}::${tableName}` : "";
-  const detail = key ? state.dbCache.tableDataByKey[key] : null;
-  const rows = detail ? detail.rows || [] : [];
-  const totalTxt = detail ? ` (${detail.total})` : "";
-
-  let html = `<option value="__EMPTY__" ${norm.mode === "empty" ? "selected" : ""}>${escHtml(I18N.t("select.chooseRow"))}</option>`;
-  html += `<option value="__ALL__" ${norm.mode === "all" ? "selected" : ""}>${escHtml(I18N.t("select.allRows"))}${escHtml(totalTxt)}</option>`;
-
-  let singlePkJson = "";
+function formatRowCellLabel(dbPath, tableName, pk) {
+  const norm = normalizeRowSelector(pk);
+  if (norm.mode === "empty") return I18N.t("select.chooseRow");
+  if (norm.mode === "all") {
+    const detail = dbPath && tableName ? state.dbCache.tableDataByKey[`${dbPath}::${tableName}`] : null;
+    return `${I18N.t("select.allRows")}${detail ? ` (${detail.total})` : ""}`;
+  }
   if (norm.mode === "rows" && norm.pks.length > 1) {
-    const label = `${I18N.t("select.selectedRows", { n: norm.pks.length })} ${formatPkShort(norm)}`;
-    html += `<option value="__KEEP_MULTI__" selected>${escHtml(label)}</option>`;
-  } else if (norm.mode === "rows" && norm.pks.length === 1) {
-    singlePkJson = JSON.stringify(norm.pks[0]);
+    return `${I18N.t("select.selectedRows", { n: norm.pks.length })} ${formatPkShort(norm)}`;
   }
-
-  let foundSingle = !singlePkJson;
-  for (const r of rows) {
-    const rJson = JSON.stringify(r.pk);
-    const sel = Boolean(singlePkJson && rJson === singlePkJson);
-    if (sel) foundSingle = true;
-    const pkTxt = Object.entries(r.pk).map(([k, v]) => `${k}=${v}`).join(", ");
-    const label = r.row_label && r.row_label !== pkTxt ? `${r.row_label} [${pkTxt}]` : pkTxt;
-    html += `<option value="${escHtml(rJson)}" ${sel ? "selected" : ""}>${escHtml(label)}</option>`;
+  if (norm.mode === "rows" && norm.pks.length === 1) {
+    const singleJson = JSON.stringify(norm.pks[0]);
+    const detail = dbPath && tableName ? state.dbCache.tableDataByKey[`${dbPath}::${tableName}`] : null;
+    const matched = detail && (detail.rows || []).find((r) => JSON.stringify(r.pk) === singleJson);
+    const pkTxt = Object.entries(norm.pks[0]).map(([k, v]) => `${k}=${v}`).join(", ");
+    return matched && matched.row_label && matched.row_label !== pkTxt
+      ? `${matched.row_label} [${pkTxt}]`
+      : pkTxt;
   }
-  if (singlePkJson && !foundSingle) {
-    html += `<option value="${escHtml(singlePkJson)}" selected>${escHtml(formatPkShort(norm))}</option>`;
-  }
-  html += `<option value="__MULTI__">${escHtml(I18N.t("select.moreRows"))}</option>`;
-  return html;
+  return I18N.t("select.chooseRow");
 }
 
-function buildColumnSelectOptions(dbPath, tableName, selectedCol) {
-  let html = `<option value="">${escHtml(I18N.t("select.chooseCol"))}</option>`;
-  const key = dbPath && tableName ? `${dbPath}::${tableName}` : "";
-  const detail = key ? state.dbCache.tableDataByKey[key] : null;
-  const cols = detail ? detail.columns || [] : [];
-  const numCols = cols.filter((c) => c.is_numeric);
-  const otherCols = cols.filter((c) => !c.is_numeric);
-  let found = !selectedCol;
+function formatColCellLabel(dbPath, tableName, colName) {
+  if (!colName) return "";
+  const detail = dbPath && tableName ? state.dbCache.tableDataByKey[`${dbPath}::${tableName}`] : null;
+  const matched = detail && (detail.columns || []).find((c) => c.name === colName);
+  if (!matched) return colName;
+  const chn = matched.chn_name && matched.chn_name !== matched.name ? ` · ${matched.chn_name}` : "";
+  return `${matched.name}${chn}`;
+}
 
-  const fmtCol = (c) => {
-    const chn = c.chn_name && c.chn_name !== c.name ? ` · ${c.chn_name}` : "";
-    const tp = c.sqlite_type ? ` (${c.sqlite_type})` : "";
-    return `${c.name}${chn}${tp}`;
-  };
+function closeCellPopover() {
+  if (!popoverState.open) return;
+  if (popoverState.anchorEl) {
+    popoverState.anchorEl.classList.remove("is-open");
+  }
+  popoverState.open = false;
+  popoverState.kind = "";
+  popoverState.slot = null;
+  popoverState.anchorEl = null;
+  const pop = $("#cellPopover");
+  if (pop) pop.classList.add("hidden");
+}
 
-  if (numCols.length) {
-    html += `<optgroup label="${escHtml(I18N.t("select.numericGroup"))}">`;
-    for (const c of numCols) {
-      const sel = c.name === selectedCol;
-      if (sel) found = true;
-      html += `<option value="${escHtml(c.name)}" ${sel ? "selected" : ""}>${escHtml(fmtCol(c))}</option>`;
+function positionCellPopover() {
+  const pop = $("#cellPopover");
+  const anchor = popoverState.anchorEl;
+  if (!pop || !anchor || !popoverState.open) return;
+
+  const aRect = anchor.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const popW = Math.min(Math.max(aRect.width, popoverState.kind === "db" ? 316 : 276), Math.min(380, vw - 16));
+  pop.style.width = `${popW}px`;
+
+  const spaceBelow = vh - aRect.bottom - 14;
+  const spaceAbove = aRect.top - 14;
+  const maxH = Math.min(340, Math.round(vh * 0.48));
+  const preferAbove = spaceBelow < 270 && spaceAbove > spaceBelow;
+  const availH = Math.max(150, Math.min(maxH, preferAbove ? spaceAbove : spaceBelow));
+  pop.style.maxHeight = `${availH}px`;
+
+  let left = aRect.left;
+  if (left + popW > vw - 10) left = Math.max(10, vw - popW - 10);
+  if (left < 10) left = 10;
+  pop.style.left = `${Math.round(left)}px`;
+
+  // 测量实际高度，确保上下都严密留在视口安全距内
+  const actualH = Math.min(availH, pop.offsetHeight || pop.scrollHeight || availH);
+  let top = preferAbove ? aRect.top - actualH - 4 : aRect.bottom + 4;
+  if (top < 10) top = 10;
+  if (top + actualH > vh - 10) top = Math.max(10, vh - actualH - 10);
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+async function openCellPopover(kind, anchorEl, slot = null) {
+  if (popoverState.open && popoverState.anchorEl === anchorEl && popoverState.kind === kind) {
+    closeCellPopover();
+    return;
+  }
+  closeCellPopover();
+
+  popoverState.open = true;
+  popoverState.kind = kind;
+  popoverState.slot = slot;
+  popoverState.anchorEl = anchorEl;
+  anchorEl.classList.add("is-open");
+
+  const pop = $("#cellPopover");
+  const search = $("#popSearchInput");
+  search.value = "";
+
+  if (kind === "db") {
+    await ensureWorkspaceDatabases();
+    popoverState.dbTree = buildDbHierarchyTree(state.dbCache.databases || []);
+    const op = state.draft && (state.draft.operands || []).find((o) => o.slot_index === slot);
+    popoverState.expandedDirs = collectInitialExpandedDirs(popoverState.dbTree, (op && op.db_path) || "");
+  } else if (kind === "column" || kind === "pickerCol") {
+    let selectedCol = "";
+    let cols = [];
+    if (kind === "pickerCol") {
+      selectedCol = state.picker.selectedCol || "";
+      cols = (state.picker.rowsData && state.picker.rowsData.columns) || [];
+    } else {
+      const op = state.draft && (state.draft.operands || []).find((o) => o.slot_index === slot);
+      selectedCol = (op && op.column_name) || "";
+      const detail = op && op.db_path && op.table_name
+        ? state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`]
+        : null;
+      cols = (detail && detail.columns) || [];
     }
-    html += `</optgroup>`;
+    popoverState.expandedGroups = new Set(["numeric"]);
+    // 若无数值字段，或当前已选字段在“其他字段”组，自动展开该组
+    const hasNum = cols.some((c) => c.is_numeric);
+    const inOther = selectedCol && cols.some((c) => !c.is_numeric && c.name === selectedCol);
+    if (!hasNum || inOther) popoverState.expandedGroups.add("other");
   }
-  if (otherCols.length) {
-    html += `<optgroup label="${escHtml(I18N.t("select.otherGroup"))}">`;
-    for (const c of otherCols) {
-      const sel = c.name === selectedCol;
-      if (sel) found = true;
-      html += `<option value="${escHtml(c.name)}" ${sel ? "selected" : ""}>${escHtml(fmtCol(c))}</option>`;
+
+  pop.classList.remove("hidden");
+  renderCellPopover();
+  positionCellPopover();
+  search.focus();
+}
+
+function renderCellPopover() {
+  if (!popoverState.open) return;
+  const kind = popoverState.kind;
+  const slot = popoverState.slot;
+  const body = $("#popBody");
+  const foot = $("#popFoot");
+  const headOps = $("#popHeadOps");
+  const kw = ($("#popSearchInput").value || "").trim().toLowerCase();
+
+  const hasTreeOps = kind === "db" || kind === "column" || kind === "pickerCol";
+  headOps.classList.toggle("hidden", !hasTreeOps);
+  foot.classList.add("hidden");
+  foot.innerHTML = "";
+
+  const op =
+    kind !== "pickerCol" && state.draft
+      ? (state.draft.operands || []).find((o) => o.slot_index === slot)
+      : null;
+
+  if (kind === "db") {
+    const root = popoverState.dbTree;
+    const selectedDb = (op && op.db_path) || "";
+    function filterTree(node) {
+      if (node.type === "db") {
+        return !kw || node.path.toLowerCase().includes(kw) || node.name.toLowerCase().includes(kw)
+          ? node
+          : null;
+      }
+      const kept = (node.children || []).map(filterTree).filter(Boolean);
+      if (!kw || kept.length > 0 || node.name.toLowerCase().includes(kw)) {
+        return { ...node, children: kept };
+      }
+      return null;
     }
-    html += `</optgroup>`;
+    const filtered = root ? filterTree(root) : null;
+    if (!filtered || !filtered.children || !filtered.children.length) {
+      body.innerHTML = `<div class="pop-empty">—</div>`;
+    } else {
+      const lines = [];
+      const walk = (node, depth) => {
+        const pad = 6 + depth * 13;
+        if (node.type === "dir") {
+          const expanded = kw ? true : popoverState.expandedDirs.has(node.path);
+          lines.push(`
+            <div class="pop-dir-row" style="padding-left:${pad}px" data-pop-dir="${escHtml(node.path)}" title="${escHtml(node.path)}">
+              <span class="pop-caret">${expanded ? "▾" : "▸"}</span>
+              <span class="pop-label">${escHtml(node.name)}</span>
+              <span class="pop-meta">${node.db_count}</span>
+            </div>`);
+          if (expanded) {
+            (node.children || []).forEach((c) => walk(c, depth + 1));
+          }
+        } else {
+          const sel = node.path === selectedDb;
+          lines.push(`
+            <div class="pop-item-row ${sel ? "is-selected" : ""}" style="padding-left:${pad + 6}px" data-pop-val="${escHtml(node.path)}" title="${escHtml(node.path)}">
+              <span class="pop-label">${escHtml(node.name)}</span>
+            </div>`);
+        }
+      };
+      filtered.children.forEach((c) => walk(c, 0));
+      body.innerHTML = lines.join("");
+    }
+    foot.classList.remove("hidden");
+    foot.innerHTML = `
+      <button type="button" class="mini-btn" data-pop-val="">${escHtml(I18N.t("select.clear"))}</button>
+      <button type="button" class="mini-btn" data-pop-open-picker="1">${escHtml(I18N.t("select.openPicker"))}</button>`;
+    positionCellPopover();
+    return;
   }
-  if (selectedCol && !found) {
-    html += `<option value="${escHtml(selectedCol)}" selected>${escHtml(selectedCol)}</option>`;
+
+  if (kind === "table") {
+    const tables = op && op.db_path ? state.dbCache.tablesByDb[op.db_path] || [] : [];
+    const selectedTbl = (op && op.table_name) || "";
+    const list = tables.filter(
+      (t) =>
+        !kw ||
+        t.name.toLowerCase().includes(kw) ||
+        (t.chn_name || "").toLowerCase().includes(kw)
+    );
+    if (!list.length) {
+      body.innerHTML = `<div class="pop-empty">—</div>`;
+    } else {
+      body.innerHTML = list
+        .map((t) => {
+          const label = t.chn_name && t.chn_name !== t.name ? `${t.name} · ${t.chn_name}` : t.name;
+          const sel = t.name === selectedTbl;
+          return `
+            <div class="pop-item-row ${sel ? "is-selected" : ""}" data-pop-val="${escHtml(t.name)}" title="${escHtml(label)}">
+              <span class="pop-label">${escHtml(label)}</span>
+              <span class="pop-meta">${t.row_count >= 0 ? t.row_count : "?"}</span>
+            </div>`;
+        })
+        .join("");
+    }
+    foot.classList.remove("hidden");
+    foot.innerHTML = `<button type="button" class="mini-btn" data-pop-val="">${escHtml(I18N.t("select.clear"))}</button>`;
+    positionCellPopover();
+    return;
   }
-  return html;
+
+  if (kind === "row") {
+    const key = op && op.db_path && op.table_name ? `${op.db_path}::${op.table_name}` : "";
+    const detail = key ? state.dbCache.tableDataByKey[key] : null;
+    const rows = detail ? detail.rows || [] : [];
+    const norm = normalizeRowSelector(op ? op.pk : null);
+    const singlePkJson = norm.mode === "rows" && norm.pks.length === 1 ? JSON.stringify(norm.pks[0]) : "";
+    const totalTxt = detail ? ` (${detail.total})` : "";
+
+    const parts = [];
+    if (!kw) {
+      parts.push(`
+        <div class="pop-item-row is-quick ${norm.mode === "empty" ? "is-selected" : ""}" data-pop-val="__EMPTY__">
+          <span class="pop-label">${escHtml(I18N.t("select.chooseRow"))}</span>
+        </div>
+        <div class="pop-item-row is-quick ${norm.mode === "all" ? "is-selected" : ""}" data-pop-val="__ALL__">
+          <span class="pop-label">${escHtml(I18N.t("select.allRows"))}${escHtml(totalTxt)}</span>
+        </div>
+        <div class="pop-divider"></div>`);
+    }
+
+    const filteredRows = rows.filter((r) => {
+      if (!kw) return true;
+      const pkTxt = Object.entries(r.pk).map(([k, v]) => `${k}=${v}`).join(", ");
+      return pkTxt.toLowerCase().includes(kw) || (r.row_label || "").toLowerCase().includes(kw);
+    });
+
+    if (!filteredRows.length && kw) {
+      parts.push(`<div class="pop-empty">—</div>`);
+    } else {
+      for (const r of filteredRows) {
+        const rJson = JSON.stringify(r.pk);
+        const pkTxt = Object.entries(r.pk).map(([k, v]) => `${k}=${v}`).join(", ");
+        const label = r.row_label && r.row_label !== pkTxt ? `${r.row_label} [${pkTxt}]` : pkTxt;
+        const sel = Boolean(singlePkJson && rJson === singlePkJson);
+        parts.push(`
+          <div class="pop-item-row ${sel ? "is-selected" : ""}" data-pop-val="${escHtml(rJson)}" title="${escHtml(label)}">
+            <span class="pop-label">${escHtml(label)}</span>
+          </div>`);
+      }
+    }
+    body.innerHTML = parts.join("");
+    foot.classList.remove("hidden");
+    foot.innerHTML = `
+      <span class="mono-muted">${detail ? `${filteredRows.length} / ${detail.total}` : ""}</span>
+      <button type="button" class="mini-btn" data-pop-val="__MULTI__">${escHtml(I18N.t("select.moreRows"))}</button>`;
+    positionCellPopover();
+    return;
+  }
+
+  if (kind === "column" || kind === "pickerCol") {
+    let cols = [];
+    let selectedCol = "";
+    if (kind === "pickerCol") {
+      cols = (state.picker.rowsData && state.picker.rowsData.columns) || [];
+      selectedCol = state.picker.selectedCol || "";
+    } else {
+      const detail = op && op.db_path && op.table_name
+        ? state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`]
+        : null;
+      cols = (detail && detail.columns) || [];
+      selectedCol = (op && op.column_name) || "";
+    }
+
+    const matchCol = (c) =>
+      !kw ||
+      c.name.toLowerCase().includes(kw) ||
+      (c.chn_name || "").toLowerCase().includes(kw) ||
+      (c.sqlite_type || "").toLowerCase().includes(kw);
+
+    const numCols = cols.filter((c) => c.is_numeric && matchCol(c));
+    const otherCols = cols.filter((c) => !c.is_numeric && matchCol(c));
+    const fmtCol = (c) => {
+      const chn = c.chn_name && c.chn_name !== c.name ? ` · ${c.chn_name}` : "";
+      return `${c.name}${chn}`;
+    };
+
+    const parts = [];
+    const renderGroup = (grpKey, titleKey, list) => {
+      if (!list.length) return;
+      const expanded = kw ? true : popoverState.expandedGroups.has(grpKey);
+      parts.push(`
+        <div class="pop-group-row" data-pop-group="${grpKey}">
+          <span class="pop-caret">${expanded ? "▾" : "▸"}</span>
+          <span class="pop-label">${escHtml(I18N.t(titleKey))}</span>
+          <span class="pop-meta">${list.length}</span>
+        </div>`);
+      if (expanded) {
+        for (const c of list) {
+          const sel = c.name === selectedCol;
+          parts.push(`
+            <div class="pop-item-row ${sel ? "is-selected" : ""}" style="padding-left:20px" data-pop-val="${escHtml(c.name)}" title="${escHtml(fmtCol(c))}">
+              <span class="pop-label">${escHtml(fmtCol(c))}</span>
+              <span class="pop-meta">${escHtml(c.sqlite_type || "")}</span>
+            </div>`);
+        }
+      }
+    };
+
+    renderGroup("numeric", "select.numericGroup", numCols);
+    renderGroup("other", "select.otherGroup", otherCols);
+    body.innerHTML = parts.length ? parts.join("") : `<div class="pop-empty">—</div>`;
+
+    if (kind === "column") {
+      foot.classList.remove("hidden");
+      foot.innerHTML = `<button type="button" class="mini-btn" data-pop-val="">${escHtml(I18N.t("select.clear"))}</button>`;
+    }
+    positionCellPopover();
+  }
+}
+
+async function applyOperandDbChange(slot, dbPath) {
+  if (!state.draft) return;
+  const op = (state.draft.operands || []).find((o) => o.slot_index === slot);
+  if (!op) return;
+  op.db_path = dbPath || "";
+  op.table_name = "";
+  op.pk = {};
+  op.column_name = "";
+  op.display_name = "";
+  markDirty(true);
+  renderOperandsTable();
+  if (op.db_path) {
+    const tables = await ensureDbTables(op.db_path);
+    if (tables.length === 1) {
+      op.table_name = tables[0].name;
+      await ensureTableDetail(op.db_path, op.table_name);
+    }
+    renderOperandsTable();
+  }
+}
+
+async function applyOperandTableChange(slot, tableName) {
+  if (!state.draft) return;
+  const op = (state.draft.operands || []).find((o) => o.slot_index === slot);
+  if (!op) return;
+  op.table_name = tableName || "";
+  op.pk = {};
+  op.column_name = "";
+  op.display_name = "";
+  markDirty(true);
+  renderOperandsTable();
+  if (op.db_path && op.table_name) {
+    await ensureTableDetail(op.db_path, op.table_name);
+    renderOperandsTable();
+  }
+}
+
+function applyOperandRowChange(slot, val) {
+  if (!state.draft) return;
+  const op = (state.draft.operands || []).find((o) => o.slot_index === slot);
+  if (!op) return;
+  if (val === "__MULTI__") {
+    openPickerModal(slot);
+    return;
+  }
+  if (val === "__EMPTY__" || !val) {
+    op.pk = { mode: "empty" };
+    op.display_name = op.table_name && op.column_name ? `${op.table_name}.${op.column_name}[]` : "";
+  } else if (val === "__ALL__") {
+    op.pk = { mode: "all" };
+    op.display_name = op.table_name && op.column_name ? `${op.table_name}.${op.column_name}[*]` : "";
+  } else {
+    const singlePk = JSON.parse(val);
+    op.pk = { mode: "rows", pks: [singlePk] };
+    const detail = state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`];
+    const matched = detail && (detail.rows || []).find((r) => JSON.stringify(r.pk) === val);
+    op.display_name = matched && op.column_name ? `${matched.row_label}.${op.column_name}` : "";
+  }
+  markDirty(true);
+  renderOperandsTable();
+  renderVarChips();
+}
+
+function applyOperandColChange(slot, colName) {
+  if (!state.draft) return;
+  const op = (state.draft.operands || []).find((o) => o.slot_index === slot);
+  if (!op) return;
+  op.column_name = colName || "";
+  const detail = state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`];
+  const selPkStr = JSON.stringify(op.pk || {});
+  const matched = detail && (detail.rows || []).find((r) => JSON.stringify(r.pk) === selPkStr);
+  op.display_name = matched && op.column_name ? `${matched.row_label}.${op.column_name}` : "";
+  markDirty(true);
+  renderOperandsTable();
+  renderVarChips();
 }
 
 function validateAllVarCellsInDom() {
@@ -1333,16 +1737,28 @@ function renderOperandsTable() {
             </select>
           </td>
           <td class="col-db cell-edit" title="${escHtml(op.db_path || "")}">
-            <select data-op-field="db_path" data-slot="${slot}">${buildDbSelectOptions(op.db_path || "")}</select>
+            <button type="button" class="cell-select-btn" data-pop-kind="db" data-slot="${slot}">
+              <span class="cell-select-text ${op.db_path ? "" : "is-placeholder"}">${escHtml(op.db_path ? formatDbShortLabel(op.db_path) : I18N.t("select.chooseDb"))}</span>
+              <span class="caret" aria-hidden="true">▾</span>
+            </button>
           </td>
-          <td class="col-tbl cell-edit">
-            <select data-op-field="table_name" data-slot="${slot}" ${!op.db_path ? "disabled" : ""}>${buildTableSelectOptions(op.db_path || "", op.table_name || "")}</select>
+          <td class="col-tbl cell-edit" title="${escHtml(op.table_name || "")}">
+            <button type="button" class="cell-select-btn" data-pop-kind="table" data-slot="${slot}" ${!op.db_path ? "disabled" : ""}>
+              <span class="cell-select-text ${op.table_name ? "" : "is-placeholder"}">${escHtml(op.table_name ? formatTableCellLabel(op.db_path, op.table_name) : I18N.t("select.chooseTable"))}</span>
+              <span class="caret" aria-hidden="true">▾</span>
+            </button>
           </td>
-          <td class="col-pk cell-edit">
-            <select data-op-field="row_pk" data-slot="${slot}" ${!op.db_path || !op.table_name ? "disabled" : ""}>${buildRowSelectOptions(op.db_path || "", op.table_name || "", op.pk)}</select>
+          <td class="col-pk cell-edit" title="${escHtml(formatPkShort(op.pk))}">
+            <button type="button" class="cell-select-btn" data-pop-kind="row" data-slot="${slot}" ${!op.db_path || !op.table_name ? "disabled" : ""}>
+              <span class="cell-select-text">${escHtml(formatRowCellLabel(op.db_path, op.table_name, op.pk))}</span>
+              <span class="caret" aria-hidden="true">▾</span>
+            </button>
           </td>
-          <td class="col-col cell-edit">
-            <select data-op-field="column_name" data-slot="${slot}" ${!op.db_path || !op.table_name ? "disabled" : ""}>${buildColumnSelectOptions(op.db_path || "", op.table_name || "", op.column_name || "")}</select>
+          <td class="col-col cell-edit" title="${escHtml(op.column_name || "")}">
+            <button type="button" class="cell-select-btn" data-pop-kind="column" data-slot="${slot}" ${!op.db_path || !op.table_name ? "disabled" : ""}>
+              <span class="cell-select-text ${op.column_name ? "" : "is-placeholder"}">${escHtml(op.column_name ? formatColCellLabel(op.db_path, op.table_name, op.column_name) : I18N.t("select.chooseCol"))}</span>
+              <span class="caret" aria-hidden="true">▾</span>
+            </button>
           </td>
           <td class="col-def cell-edit"><input type="number" step="any" class="num" data-op-field="default_value" data-slot="${slot}" value="${op.default_value ?? ""}" /></td>
           <td class="col-val num" title="${escHtml(liveTip)}">${liveHtml}</td>
@@ -1614,12 +2030,8 @@ async function loadPickerTree() {
   const hidden = $("#chkPickerHidden").checked;
   const res = await apiFetch(`/api/workspace/tree?include_hidden=${hidden}`);
   state.picker.tree = res.tree;
-  // 默认展开第一级目录便于浏览
-  if (res.tree && res.tree.children) {
-    res.tree.children.forEach((c) => {
-      if (c.type === "dir") state.picker.expandedDirs.add(c.path);
-    });
-  }
+  // 默认只沿单子目录直通链展开至首个多分支层（叶子目录默认折叠），并展开已选库路径
+  state.picker.expandedDirs = collectInitialExpandedDirs(res.tree, state.picker.selectedDb || "");
   renderPickerDbTree();
 }
 
@@ -1705,7 +2117,8 @@ async function selectPickerDb(dbPath, preselectTable = "", preselectCol = "", ke
     } else if (state.picker.tables.length > 0) {
       await selectPickerTable(state.picker.tables[0].name, 1, "", false);
     } else {
-      $("#pickerColSelect").innerHTML = "";
+      state.picker.selectedCol = "";
+      renderPickerColSelect();
       $("#pickerDataHead").innerHTML = "";
       $("#pickerDataBody").innerHTML = `<tr><td class="empty-cell">—</td></tr>`;
     }
@@ -1775,31 +2188,19 @@ async function selectPickerTable(tableName, page = 1, preselectCol = "", keepSel
 }
 
 function renderPickerColSelect() {
-  const sel = $("#pickerColSelect");
+  const btn = $("#pickerColBtn");
+  const label = $("#pickerColBtnLabel");
+  if (!btn || !label) return;
   const data = state.picker.rowsData;
-  if (!data) {
-    sel.innerHTML = "";
+  const cols = (data && data.columns) || [];
+  btn.disabled = cols.length === 0;
+  if (!cols.length || !state.picker.selectedCol) {
+    label.textContent = I18N.t("select.chooseCol");
     return;
   }
-  const cols = data.columns || [];
-  const numCols = cols.filter((c) => c.is_numeric);
-  const otherCols = cols.filter((c) => !c.is_numeric);
-  let html = "";
-  if (numCols.length) {
-    html += `<optgroup label="${escHtml(I18N.t("select.numericGroup"))}">`;
-    for (const c of numCols) {
-      html += `<option value="${escHtml(c.name)}" ${c.name === state.picker.selectedCol ? "selected" : ""}>${escHtml(c.name)} (${escHtml(c.sqlite_type || "NUM")})</option>`;
-    }
-    html += `</optgroup>`;
-  }
-  if (otherCols.length) {
-    html += `<optgroup label="${escHtml(I18N.t("select.otherGroup"))}">`;
-    for (const c of otherCols) {
-      html += `<option value="${escHtml(c.name)}" ${c.name === state.picker.selectedCol ? "selected" : ""}>${escHtml(c.name)}</option>`;
-    }
-    html += `</optgroup>`;
-  }
-  sel.innerHTML = html;
+  const matched = cols.find((c) => c.name === state.picker.selectedCol);
+  const suffix = matched && matched.sqlite_type ? ` (${matched.sqlite_type})` : "";
+  label.textContent = `${state.picker.selectedCol}${suffix}`;
 }
 
 function renderPickerGrid() {
@@ -3085,6 +3486,15 @@ function bindEvents() {
 
   // 左侧树交互
   $("#treeSearchInput").addEventListener("input", () => renderTypeTree());
+  $("#btnToggleAllTypes").addEventListener("click", () => {
+    const allIds = (state.types || []).map((t) => t.type_id);
+    if (state.expandedTypes.size >= allIds.length && allIds.length > 0) {
+      state.expandedTypes.clear();
+    } else {
+      allIds.forEach((id) => state.expandedTypes.add(id));
+    }
+    renderTypeTree();
+  });
   $("#btnRefreshAll").addEventListener("click", () => refreshDefinitionsData(true));
   $("#btnNewType").addEventListener("click", () => {
     state.typeModal = { mode: "create", typeId: null };
@@ -3468,6 +3878,11 @@ function bindEvents() {
   });
 
   $("#operandsBody").addEventListener("click", (e) => {
+    const popBtn = e.target.closest("[data-pop-kind]");
+    if (popBtn && !popBtn.disabled) {
+      openCellPopover(popBtn.dataset.popKind, popBtn, Number(popBtn.dataset.slot));
+      return;
+    }
     const inspectBtn = e.target.closest("[data-inspect-def-slot]");
     if (inspectBtn && state.draft) {
       const slot = Number(inspectBtn.dataset.inspectDefSlot);
@@ -3529,8 +3944,8 @@ function bindEvents() {
     true
   );
 
-  // 角色与 4 级 SQLite 级联下拉选择题事件
-  $("#operandsBody").addEventListener("change", async (e) => {
+  // 角色下拉变更事件（库/表/行/字段由限高分级折叠浮层处理）
+  $("#operandsBody").addEventListener("change", (e) => {
     const sel = e.target.closest("select[data-op-field]");
     if (!sel || !state.draft) return;
     const slot = Number(sel.dataset.slot);
@@ -3543,78 +3958,83 @@ function bindEvents() {
       markDirty(true);
       renderVarChips();
       renderOperandsTable();
+    }
+  });
+
+  // 通用限高分级折叠浮层选择器（#cellPopover）事件
+  $("#popSearchInput").addEventListener("input", () => renderCellPopover());
+
+  $("#btnPopExpandAll").addEventListener("click", () => {
+    if (popoverState.kind === "db" && popoverState.dbTree) {
+      popoverState.expandedDirs = collectAllDirPaths(popoverState.dbTree);
+    } else if (popoverState.kind === "column" || popoverState.kind === "pickerCol") {
+      popoverState.expandedGroups = new Set(["numeric", "other"]);
+    }
+    renderCellPopover();
+  });
+
+  $("#btnPopCollapseAll").addEventListener("click", () => {
+    if (popoverState.kind === "db") {
+      popoverState.expandedDirs.clear();
+    } else if (popoverState.kind === "column" || popoverState.kind === "pickerCol") {
+      popoverState.expandedGroups.clear();
+    }
+    renderCellPopover();
+  });
+
+  $("#cellPopover").addEventListener("click", async (e) => {
+    const dirEl = e.target.closest("[data-pop-dir]");
+    if (dirEl) {
+      const p = dirEl.dataset.popDir;
+      if (popoverState.expandedDirs.has(p)) popoverState.expandedDirs.delete(p);
+      else popoverState.expandedDirs.add(p);
+      renderCellPopover();
       return;
     }
-
-    if (field === "db_path") {
-      op.db_path = sel.value;
-      op.table_name = "";
-      op.pk = {};
-      op.column_name = "";
-      op.display_name = "";
-      markDirty(true);
-      renderOperandsTable();
-      if (op.db_path) {
-        const tables = await ensureDbTables(op.db_path);
-        if (tables.length === 1) {
-          op.table_name = tables[0].name;
-          await ensureTableDetail(op.db_path, op.table_name);
-        }
-        renderOperandsTable();
-      }
+    const grpEl = e.target.closest("[data-pop-group]");
+    if (grpEl) {
+      const g = grpEl.dataset.popGroup;
+      if (popoverState.expandedGroups.has(g)) popoverState.expandedGroups.delete(g);
+      else popoverState.expandedGroups.add(g);
+      renderCellPopover();
       return;
     }
-
-    if (field === "table_name") {
-      op.table_name = sel.value;
-      op.pk = {};
-      op.column_name = "";
-      op.display_name = "";
-      markDirty(true);
-      renderOperandsTable();
-      if (op.db_path && op.table_name) {
-        await ensureTableDetail(op.db_path, op.table_name);
-        renderOperandsTable();
-      }
+    const openPickBtn = e.target.closest("[data-pop-open-picker]");
+    if (openPickBtn) {
+      const targetSlot = popoverState.slot;
+      closeCellPopover();
+      if (targetSlot) openPickerModal(targetSlot);
       return;
     }
-
-    if (field === "row_pk") {
-      if (sel.value === "__MULTI__") {
-        renderOperandsTable();
-        openPickerModal(slot);
-        return;
+    const valEl = e.target.closest("[data-pop-val]");
+    if (valEl) {
+      const val = valEl.dataset.popVal;
+      const kind = popoverState.kind;
+      const slot = popoverState.slot;
+      closeCellPopover();
+      if (kind === "db") {
+        await applyOperandDbChange(slot, val);
+      } else if (kind === "table") {
+        await applyOperandTableChange(slot, val);
+      } else if (kind === "row") {
+        applyOperandRowChange(slot, val);
+      } else if (kind === "column") {
+        applyOperandColChange(slot, val);
+      } else if (kind === "pickerCol") {
+        state.picker.selectedCol = val;
+        renderPickerColSelect();
+        renderPickerGrid();
+        updatePickerPreview();
       }
-      if (sel.value === "__KEEP_MULTI__") {
-        return;
-      }
-      if (sel.value === "__EMPTY__" || !sel.value) {
-        op.pk = { mode: "empty" };
-        op.display_name = op.table_name && op.column_name ? `${op.table_name}.${op.column_name}[]` : "";
-      } else if (sel.value === "__ALL__") {
-        op.pk = { mode: "all" };
-        op.display_name = op.table_name && op.column_name ? `${op.table_name}.${op.column_name}[*]` : "";
-      } else {
-        const singlePk = JSON.parse(sel.value);
-        op.pk = { mode: "rows", pks: [singlePk] };
-        const detail = state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`];
-        const matched = detail && (detail.rows || []).find((r) => JSON.stringify(r.pk) === sel.value);
-        op.display_name = matched && op.column_name ? `${matched.row_label}.${op.column_name}` : "";
-      }
-      markDirty(true);
-      renderVarChips();
-      return;
     }
+  });
 
-    if (field === "column_name") {
-      op.column_name = sel.value;
-      const detail = state.dbCache.tableDataByKey[`${op.db_path}::${op.table_name}`];
-      const selPkStr = JSON.stringify(op.pk || {});
-      const matched = detail && (detail.rows || []).find((r) => JSON.stringify(r.pk) === selPkStr);
-      op.display_name = matched && op.column_name ? `${matched.row_label}.${op.column_name}` : "";
-      markDirty(true);
-      renderVarChips();
-    }
+  document.addEventListener("pointerdown", (e) => {
+    if (!popoverState.open) return;
+    const pop = $("#cellPopover");
+    if (pop && pop.contains(e.target)) return;
+    if (popoverState.anchorEl && popoverState.anchorEl.contains(e.target)) return;
+    closeCellPopover();
   });
 
   $("#btnCheckFormula").addEventListener("click", () => checkDraft());
@@ -3628,6 +4048,16 @@ function bindEvents() {
   $("#btnConfirmPicker").addEventListener("click", confirmPickerSelection);
   $("#chkPickerHidden").addEventListener("change", () => loadPickerTree());
   $("#pickerDbSearch").addEventListener("input", () => renderPickerDbTree());
+  $("#btnPickerExpandAll").addEventListener("click", () => {
+    if (state.picker.tree) {
+      state.picker.expandedDirs = collectAllDirPaths(state.picker.tree);
+      renderPickerDbTree();
+    }
+  });
+  $("#btnPickerCollapseAll").addEventListener("click", () => {
+    state.picker.expandedDirs.clear();
+    renderPickerDbTree();
+  });
   $("#pickerTableSearch").addEventListener("input", () => renderPickerTables());
 
   let rowSearchTimer = null;
@@ -3667,10 +4097,8 @@ function bindEvents() {
     if (tEl) selectPickerTable(tEl.dataset.pickTable, 1);
   });
 
-  $("#pickerColSelect").addEventListener("change", (e) => {
-    state.picker.selectedCol = e.target.value;
-    renderPickerGrid();
-    updatePickerPreview();
+  $("#pickerColBtn").addEventListener("click", (e) => {
+    openCellPopover("pickerCol", e.currentTarget);
   });
 
   $("#btnPickerAllRows").addEventListener("click", () => {
@@ -3742,7 +4170,7 @@ function bindEvents() {
     const td = e.target.closest("td.pickable-cell");
     if (td) {
       state.picker.selectedCol = td.dataset.colName;
-      $("#pickerColSelect").value = state.picker.selectedCol;
+      renderPickerColSelect();
       togglePickerRow(Number(td.dataset.rowIdx));
     }
   });
@@ -3964,8 +4392,27 @@ function bindEvents() {
     drawTrendChart();
   });
   window.addEventListener("resize", () => {
+    if (popoverState.open) positionCellPopover();
     if (state.view === "monitor") drawTrendChart();
     if (state.view === "dashboard") requestAnimationFrame(drawHeroFlowLines);
+  });
+
+  // 非高危模态弹窗支持点击遮罩空白处快捷关闭（高危确认弹窗保持显式点击按钮）
+  [
+    ["#pickerModal", closePickerModal],
+    ["#typeModal", () => $("#typeModal").classList.add("hidden")],
+    ["#vectorModal", () => $("#vectorModal").classList.add("hidden")],
+    ["#whatIfModal", () => $("#whatIfModal").classList.add("hidden")],
+    ["#depsModal", () => $("#depsModal").classList.add("hidden")],
+  ].forEach(([sel, closer]) => {
+    const el = $(sel);
+    if (!el) return;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.target === el) {
+        closeCellPopover();
+        closer();
+      }
+    });
   });
 
   // 高危确认弹窗
@@ -3976,7 +4423,7 @@ function bindEvents() {
     if (cb) await cb();
   });
 
-  // 全局工程快捷键：Ctrl+S 保存 / Ctrl+Enter 试算 / Ctrl+Shift+V 校核 / Esc 关闭弹窗
+  // 全局工程快捷键：Ctrl+S 保存 / Ctrl+Enter 试算 / Ctrl+Shift+V 校核 / Esc 关闭浮层或弹窗
   window.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && state.view === "definitions") {
       e.preventDefault();
@@ -3988,6 +4435,10 @@ function bindEvents() {
       e.preventDefault();
       checkDraft();
     } else if (e.key === "Escape") {
+      if (popoverState.open) {
+        closeCellPopover();
+        return;
+      }
       if (state.picker.open) closePickerModal();
       closeConfirm();
       closeHoverSidebar(true);

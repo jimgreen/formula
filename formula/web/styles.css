@@ -2628,18 +2628,19 @@ body.is-resizing-row * {
   border-radius: var(--radius-card);
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
   overflow: hidden;
-  max-height: 92vh;
+  max-height: min(680px, 82vh);
 }
 
 .modal-sm {
   width: 380px;
   max-width: 96vw;
+  max-height: 76vh;
 }
 
 .modal-xl {
-  width: 1120px;
+  width: min(1080px, 94vw);
   max-width: 96vw;
-  height: 82vh;
+  height: min(620px, 78vh);
 }
 
 .modal-danger {
@@ -2849,7 +2850,7 @@ body.is-resizing-row * {
   position: fixed;
   top: 44px;
   right: 12px;
-  z-index: 200;
+  z-index: 300;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3105,8 +3106,8 @@ body.is-resizing-row * {
 /* ---------------- 新弹窗：向量逐行对照 / What-If 模拟 / 依赖拓扑 ---------------- */
 
 .modal-lg {
-  width: min(860px, 92vw);
-  height: min(620px, 84vh);
+  width: min(840px, 92vw);
+  height: min(560px, 76vh);
 }
 
 .modal-table-body {
@@ -4061,4 +4062,221 @@ body.view-dashboard .workbench-content {
   .hud-readout {
     min-width: 152px;
   }
+}
+
+/* ============================================================================
+ * 通用限高可分级折叠浮层选择器（Cell Popover）& 表格无缝触发按钮
+ * ========================================================================== */
+
+.grid-table td.cell-edit > .cell-select-btn {
+  width: 100%;
+  height: 100%;
+  min-height: 27px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: inherit;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+  transition: background var(--ease), box-shadow var(--ease);
+}
+
+.grid-table td.cell-edit > .cell-select-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.grid-table td.cell-edit > .cell-select-btn:focus,
+.grid-table td.cell-edit > .cell-select-btn.is-open {
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.grid-table td.cell-edit > .cell-select-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cell-select-btn .cell-select-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-select-btn .cell-select-text.is-placeholder {
+  color: var(--text-tertiary);
+}
+
+.cell-select-btn .caret,
+.picker-col-trigger .caret {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
+.picker-col-trigger {
+  min-width: 132px;
+  max-width: 220px;
+  justify-content: space-between;
+}
+
+.picker-col-trigger > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-tree-op {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.cell-popover {
+  position: fixed;
+  z-index: 260;
+  width: 310px;
+  max-width: min(380px, calc(100vw - 16px));
+  max-height: min(340px, 48vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+
+.pop-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  background: var(--bg-subtle);
+  border-bottom: var(--border);
+}
+
+.pop-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  font-size: 12px;
+}
+
+.pop-head-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pop-op-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.pop-body {
+  flex: 1 1 auto;
+  min-height: 48px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.pop-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 6px;
+  background: var(--bg-subtle);
+  border-top: var(--border);
+}
+
+.pop-dir-row,
+.pop-item-row,
+.pop-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background var(--ease);
+}
+
+.pop-dir-row,
+.pop-group-row {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pop-dir-row:hover,
+.pop-item-row:hover,
+.pop-group-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pop-item-row.is-selected {
+  background: var(--bg-selected);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.pop-item-row.is-quick {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.pop-caret {
+  width: 12px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
+.pop-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pop-meta {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.pop-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border-color);
+}
+
+.pop-empty {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
