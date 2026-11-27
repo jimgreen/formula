@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-19" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-20" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -45,6 +45,9 @@
         <span class="live-clock mono" id="liveClock">--:--:--</span>
 
         <div class="ui-global-controls">
+          <button type="button" id="btnFullscreen" class="btn btn-compact btn-icon-only" data-i18n-title="action.fullscreen" aria-label="Fullscreen" aria-pressed="false">
+            <svg class="ico" id="fullscreenIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
           <button type="button" id="btnPrefs" class="btn btn-compact btn-icon-only" data-i18n-title="prefs.title" aria-label="Appearance and Language" aria-haspopup="true" aria-expanded="false">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="9.5" cy="15" r="1.2" fill="currentColor" stroke="none"/></svg>
           </button>
@@ -941,7 +944,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261127-19"></script>
-  <script src="/static/app.js?v=20261127-19"></script>
+  <script src="/static/i18n.js?v=20261127-20"></script>
+  <script src="/static/app.js?v=20261127-20"></script>
 </body>
 </html>

@@ -4551,6 +4551,12 @@ body.view-dashboard .workbench-content {
   height: 14px;
 }
 
+.btn-icon-only.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .btn-xs.btn-icon-only .ico {
   width: 13px;
   height: 13px;

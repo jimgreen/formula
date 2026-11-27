@@ -274,6 +274,45 @@ function updatePrefsButtonTitle() {
   btn.title = `${I18N.t("prefs.title")} · ${themeName} · ${langMap[I18N.lang] || I18N.lang}`;
 }
 
+function isFullscreenActive() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function updateFullscreenButtonUi() {
+  const btn = $("#btnFullscreen");
+  const icon = $("#fullscreenIcon");
+  if (!btn || !icon) return;
+  const active = isFullscreenActive();
+  btn.classList.toggle("is-active", active);
+  btn.setAttribute("aria-pressed", active ? "true" : "false");
+  btn.title = I18N.t(active ? "action.exitFullscreen" : "action.fullscreen");
+  icon.innerHTML = active
+    ? `<path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>`
+    : `<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>`;
+}
+
+async function toggleFullscreen() {
+  try {
+    if (!isFullscreenActive()) {
+      const root = document.documentElement;
+      if (root.requestFullscreen) {
+        await root.requestFullscreen();
+      } else if (root.webkitRequestFullscreen) {
+        await root.webkitRequestFullscreen();
+      }
+    } else if (document.exitFullscreen) {
+      await document.exitFullscreen();
+    } else if (document.webkitExitFullscreen) {
+      await document.webkitExitFullscreen();
+    }
+  } catch (err) {
+    toast(err?.message || "Fullscreen unavailable", "warn");
+  } finally {
+    updateFullscreenButtonUi();
+    redrawActiveCanvas();
+  }
+}
+
 function renderPrefsPopover() {
   const list = $("#prefsThemeList");
   if (!list) return;
@@ -393,6 +432,7 @@ function applyLanguage(lang) {
   I18N.setLang(lang);
   applySidebarModeUi();
   updatePrefsButtonTitle();
+  updateFullscreenButtonUi();
   renderPrefsPopover();
   renderAppFilters();
   renderTypeFilters();
@@ -3527,7 +3567,17 @@ function bindEvents() {
     switchView(resolveViewFromPath(window.location.pathname), false);
   });
 
-  // 顶栏合并「主题与语言」浮层 + 公式定义/实时监视合并筛选浮层
+  // 顶栏全屏切换 + 合并「主题与语言」浮层 + 公式定义/实时监视合并筛选浮层
+  $("#btnFullscreen").addEventListener("click", () => toggleFullscreen());
+  document.addEventListener("fullscreenchange", () => {
+    updateFullscreenButtonUi();
+    redrawActiveCanvas();
+  });
+  document.addEventListener("webkitfullscreenchange", () => {
+    updateFullscreenButtonUi();
+    redrawActiveCanvas();
+  });
+
   $("#btnPrefs").addEventListener("click", (e) => {
     toggleMergedPopover("#prefsPopover", e.currentTarget);
   });
@@ -5111,6 +5161,7 @@ async function bootstrap() {
   applyTheme(savedTheme);
   I18N.apply();
   updatePrefsButtonTitle();
+  updateFullscreenButtonUi();
   updateFilterBadges();
   startLiveClock();
   initHoverSidebar();
