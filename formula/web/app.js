@@ -2983,6 +2983,7 @@ function bindEvents() {
   $("#themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
   $("#langSelect").addEventListener("change", (e) => {
     I18N.setLang(e.target.value);
+    applySidebarModeUi();
     renderAppFilters();
     renderTypeFilters();
     renderTypeTree();
@@ -3998,12 +3999,85 @@ function bindEvents() {
   });
 }
 
-/* ---------------- 左侧悬浮抽屉自动唤出与收起控制器 ---------------- */
+/* ---------------- 左侧栏双模式（悬浮 / 内嵌）与显隐控制器 ---------------- */
 
+const SIDEBAR_MODE_KEY = "formula_sidebar_mode";
+const SIDEBAR_DOCKED_HIDDEN_KEY = "formula_sidebar_docked_hidden";
+
+let sidebarMode = "overlay"; // "overlay"（悬浮，默认） | "docked"（内嵌）
+let sidebarDockedHidden = false;
 let sidebarCloseTimer = null;
 let pointerInSidebar = false;
+let sidebarSuppressHoverUntil = 0;
+
+function redrawActiveCanvas() {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (state.view === "dashboard") drawHeroFlowLines();
+      if (state.view === "monitor") drawTrendChart();
+    })
+  );
+}
+
+function applySidebarModeUi() {
+  const shell = $("#workbenchShell");
+  const modeBtn = $("#btnSidebarMode");
+  const modeLabel = $("#sidebarModeLabel");
+  if (!shell) return;
+
+  const isDocked = sidebarMode === "docked";
+  shell.classList.toggle("sidebar-docked", isDocked);
+  shell.classList.toggle("sidebar-hidden", isDocked && sidebarDockedHidden);
+  if (isDocked) {
+    shell.classList.remove("sidebar-open");
+  }
+  if (modeBtn) modeBtn.classList.toggle("is-docked", isDocked);
+  if (modeLabel) {
+    modeLabel.textContent = I18N.t(isDocked ? "sidebar.docked" : "sidebar.overlay");
+  }
+}
+
+function setSidebarMode(nextMode) {
+  sidebarMode = nextMode === "docked" ? "docked" : "overlay";
+  try {
+    localStorage.setItem(SIDEBAR_MODE_KEY, sidebarMode);
+  } catch {
+    // 忽略存储限制
+  }
+  if (sidebarMode === "docked") {
+    sidebarDockedHidden = false;
+    try {
+      localStorage.setItem(SIDEBAR_DOCKED_HIDDEN_KEY, "0");
+    } catch {
+      // 忽略存储限制
+    }
+    if (sidebarCloseTimer) {
+      clearTimeout(sidebarCloseTimer);
+      sidebarCloseTimer = null;
+    }
+  } else {
+    // 切回悬浮模式后先保持展开，鼠标离开左栏后自动隐藏
+    pointerInSidebar = true;
+    openHoverSidebar();
+  }
+  applySidebarModeUi();
+  redrawActiveCanvas();
+}
+
+function setDockedSidebarHidden(hidden) {
+  sidebarDockedHidden = Boolean(hidden);
+  try {
+    localStorage.setItem(SIDEBAR_DOCKED_HIDDEN_KEY, sidebarDockedHidden ? "1" : "0");
+  } catch {
+    // 忽略存储限制
+  }
+  applySidebarModeUi();
+  redrawActiveCanvas();
+}
 
 function openHoverSidebar() {
+  if (sidebarMode !== "overlay") return;
+  if (Date.now() < sidebarSuppressHoverUntil) return;
   if (sidebarCloseTimer) {
     clearTimeout(sidebarCloseTimer);
     sidebarCloseTimer = null;
@@ -4013,6 +4087,7 @@ function openHoverSidebar() {
 }
 
 function closeHoverSidebar(immediate = false) {
+  if (sidebarMode !== "overlay") return;
   if (sidebarCloseTimer) {
     clearTimeout(sidebarCloseTimer);
     sidebarCloseTimer = null;
@@ -4033,35 +4108,84 @@ function closeHoverSidebar(immediate = false) {
   }
 }
 
+function hideSidebarNow() {
+  pointerInSidebar = false;
+  if (sidebarMode === "docked") {
+    setDockedSidebarHidden(true);
+  } else {
+    // 主动点击隐藏后短时抑制左边缘误触发，避免鼠标刚点完立刻弹回
+    sidebarSuppressHoverUntil = Date.now() + 360;
+    closeHoverSidebar(true);
+  }
+}
+
 function initHoverSidebar() {
   const shell = $("#workbenchShell");
   const trigger = $("#sidebarEdgeTrigger");
   const sidebar = $("#workbenchSidebar");
   const searchInput = $("#treeSearchInput");
+  const modeBtn = $("#btnSidebarMode");
+  const hideBtn = $("#btnSidebarHide");
   if (!shell || !trigger || !sidebar) return;
 
+  // 恢复上次保存的模式与内嵌显隐状态（默认：悬浮模式 + 隐藏满屏）
+  try {
+    const savedMode = localStorage.getItem(SIDEBAR_MODE_KEY);
+    if (savedMode === "docked" || savedMode === "overlay") {
+      sidebarMode = savedMode;
+    }
+    sidebarDockedHidden = localStorage.getItem(SIDEBAR_DOCKED_HIDDEN_KEY) === "1";
+  } catch {
+    sidebarMode = "overlay";
+    sidebarDockedHidden = false;
+  }
+  applySidebarModeUi();
+
+  if (modeBtn) {
+    modeBtn.addEventListener("click", () => {
+      setSidebarMode(sidebarMode === "docked" ? "overlay" : "docked");
+    });
+  }
+
+  if (hideBtn) {
+    hideBtn.addEventListener("click", () => {
+      hideSidebarNow();
+    });
+  }
+
   trigger.addEventListener("mouseenter", () => {
-    pointerInSidebar = true;
-    openHoverSidebar();
+    if (sidebarMode === "overlay") {
+      pointerInSidebar = true;
+      openHoverSidebar();
+    }
   });
+
   trigger.addEventListener("click", () => {
-    openHoverSidebar();
+    if (sidebarMode === "docked") {
+      setDockedSidebarHidden(false);
+    } else {
+      sidebarSuppressHoverUntil = 0;
+      pointerInSidebar = true;
+      openHoverSidebar();
+    }
   });
 
   sidebar.addEventListener("mouseenter", () => {
+    if (sidebarMode !== "overlay") return;
     pointerInSidebar = true;
     openHoverSidebar();
   });
 
   sidebar.addEventListener("mouseleave", (e) => {
+    if (sidebarMode !== "overlay") return;
     pointerInSidebar = false;
-    // 鼠标仍贴在最左边缘热区时不收起
     if (e.clientX <= 14 && e.clientY >= 56) return;
     closeHoverSidebar(false);
   });
 
-  // 兜底监听窗口左边界滑入与离开，确保快速划动鼠标也灵敏响应
+  // 悬浮模式兜底监听窗口左边界滑入与离开，确保快速划动鼠标也灵敏响应
   document.addEventListener("mousemove", (e) => {
+    if (sidebarMode !== "overlay") return;
     const isOpen = shell.classList.contains("sidebar-open");
     if (!isOpen) {
       if (e.clientX <= 14 && e.clientY >= 56) {
@@ -4081,29 +4205,31 @@ function initHoverSidebar() {
     }
   });
 
-  // 鼠标移出浏览器窗口左边界外时也自动收起
   document.addEventListener("mouseleave", () => {
+    if (sidebarMode !== "overlay") return;
     pointerInSidebar = false;
     closeHoverSidebar(false);
   });
 
-  // 搜索输入框失焦后若鼠标不在侧栏内则自动收起
   if (searchInput) {
     searchInput.addEventListener("blur", () => {
-      if (!pointerInSidebar) closeHoverSidebar(false);
+      if (sidebarMode === "overlay" && !pointerInSidebar) closeHoverSidebar(false);
     });
   }
 
-  // 点击主视图切换按钮后立刻收起悬浮左栏，呈现满屏目标画面
+  // 悬浮模式下点击主视图切换按钮后立刻收起左栏；内嵌模式保持原样
   $$(".mode-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      pointerInSidebar = false;
-      closeHoverSidebar(true);
+      if (sidebarMode === "overlay") {
+        pointerInSidebar = false;
+        closeHoverSidebar(true);
+      }
     });
   });
 
-  // 点击主工作区任意非侧栏区域时立即收起
+  // 悬浮模式下点击主工作区任意非侧栏区域立即收起
   document.addEventListener("pointerdown", (e) => {
+    if (sidebarMode !== "overlay") return;
     if (!shell.classList.contains("sidebar-open")) return;
     if (sidebar.contains(e.target) || trigger.contains(e.target)) return;
     pointerInSidebar = false;

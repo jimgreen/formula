@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-12" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-13" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -71,16 +71,27 @@
       </div>
     </header>
 
-    <!-- 主体工作台骨架：主内容默认 100% 满屏，左栏为左边缘悬浮自动唤出抽屉 -->
+    <!-- 主体工作台骨架：支持左栏「悬浮 / 内嵌」双模式，双模式均可隐藏让主内容满屏 -->
     <div class="workbench-shell" id="workbenchShell">
-      <!-- 左侧边缘悬浮触发热区 -->
-      <div class="sidebar-edge-trigger" id="sidebarEdgeTrigger" aria-hidden="true">
+      <!-- 左侧边缘热区 / 隐藏态展开把手 -->
+      <div class="sidebar-edge-trigger" id="sidebarEdgeTrigger" data-i18n-title="sidebar.show" title="展开工作台">
         <span class="sidebar-edge-pill"></span>
       </div>
 
-      <!-- 左侧深色悬浮导航栏：融合主视图切换与公式分类目录 -->
+      <!-- 左侧深色导航栏：融合模式切换、隐藏按钮、主视图切换与公式分类目录 -->
       <aside class="workbench-sidebar" id="workbenchSidebar">
-        <div class="side-title" data-i18n="nav.workbench">工作台</div>
+        <div class="side-header">
+          <div class="side-title" data-i18n="nav.workbench">工作台</div>
+          <div class="side-header-ops">
+            <button type="button" id="btnSidebarMode" class="side-mode-btn" data-i18n-title="sidebar.modeSwitch">
+              <svg class="ico" id="sidebarModeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+              <span id="sidebarModeLabel" data-i18n="sidebar.overlay">悬浮</span>
+            </button>
+            <button type="button" id="btnSidebarHide" class="side-icon-btn" data-i18n-title="sidebar.hide" aria-label="Hide">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+          </div>
+        </div>
         <nav class="side-nav" role="tablist">
           <button type="button" class="nav mode-tab is-active" data-view="dashboard" aria-current="page">
             <span>
@@ -799,7 +810,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261127-12"></script>
-  <script src="/static/app.js?v=20261127-12"></script>
+  <script src="/static/i18n.js?v=20261127-13"></script>
+  <script src="/static/app.js?v=20261127-13"></script>
 </body>
 </html>
