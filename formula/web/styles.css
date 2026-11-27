@@ -5,10 +5,10 @@
  * ========================================================================== */
 
 :root {
-  --def-tree-w: 204px;
+  --def-tree-w: 192px;
   --def-list-h: 46%;
-  --def-expr-w: 350px;
-  --mon-list-w: 57%;
+  --def-expr-w: 340px;
+  --mon-list-w: 58%;
   --mon-chart-h: 48%;
 }
 
@@ -2980,6 +2980,41 @@ body.is-resizing-row * {
   padding: 0 5px;
   height: 20px;
   font-size: 10.5px;
+}
+
+/* 1280px 工程视口细节防挤压修正 */
+.monitor-list-panel .input-search {
+  width: 112px;
+}
+
+.monitor-list-panel .toolbar {
+  gap: 4px;
+  padding: 5px 8px;
+}
+
+.monitor-list-panel .toolbar-group {
+  gap: 4px;
+}
+
+.monitor-list-panel .select-compact {
+  padding: 0 5px;
+}
+
+.monitor-list-panel .btn-compact {
+  padding: 0 7px;
+}
+
+#monOperandsWrap .grid-table {
+  min-width: 480px;
+}
+
+#monOperandsWrap .col-var { width: 76px; }
+#monOperandsWrap .col-role { width: 64px; }
+#monOperandsWrap .col-num { width: 72px; }
+#monOperandsWrap .col-st { width: 62px; }
+
+#operandsTable {
+  min-width: 900px;
 }
 
 @media (max-width: 960px) {
