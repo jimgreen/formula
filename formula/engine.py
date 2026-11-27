@@ -1124,5 +1124,179 @@ class FormulaEngine:
             "formulas": filtered,
         }
 
+    def get_dashboard_snapshot(self) -> dict[str, Any]:
+        """为大屏幕主画面聚合全局 KPI、输入源库、目标应用、分类统计、依赖告警与实时流水。"""
+        all_formulas = self.store.list_formulas()
+        all_types = self.store.list_types()
+        all_dbs = self.scan_databases(include_hidden=False)
+        deps = self.analyze_dependencies(only_enabled=True)
+        recent_logs = self.store.get_recent_logs(limit=8)
+
+        total = len(all_formulas)
+        enabled_cnt = sum(1 for f in all_formulas if f["enabled"])
+        ok_cnt = sum(1 for f in all_formulas if f["enabled"] and f["runtime"]["status"] == "ok")
+        err_cnt = sum(1 for f in all_formulas if f["enabled"] and f["runtime"]["status"] == "error")
+        idle_cnt = sum(1 for f in all_formulas if f["enabled"] and f["runtime"]["status"] == "idle")
+        written_cnt = sum(1 for f in all_formulas if f["enabled"] and f["runtime"]["write_back"])
+        total_runs = sum(int(f["runtime"].get("run_count") or 0) for f in all_formulas)
+        durations = [
+            float(f["runtime"]["duration_ms"])
+            for f in all_formulas
+            if f["runtime"]["duration_ms"] is not None
+        ]
+        avg_ms = round(sum(durations) / len(durations), 2) if durations else 0.0
+        last_runs = [f["runtime"]["last_run_at"] for f in all_formulas if f["runtime"]["last_run_at"]]
+        last_run_at = max(last_runs) if last_runs else None
+
+        # 健康度：已运行公式中正常占比；若尚无异常且有启用公式则为 100%
+        health_pct = 100.0
+        if enabled_cnt > 0:
+            active_checked = ok_cnt + err_cnt
+            health_pct = round((ok_cnt / active_checked) * 100.0, 1) if active_checked > 0 else 100.0
+        elif total == 0:
+            health_pct = 100.0
+
+        # 1. 按输入 SQLite 源库聚合（优先展示已绑定读取的源库，不足 4 个时用工作区发现库补齐）
+        source_map: dict[str, dict[str, Any]] = {}
+        for f in all_formulas:
+            for op in f.get("operands") or []:
+                dbp = str(op.get("db_path") or "").strip()
+                if not dbp:
+                    continue
+                role = normalize_role(op.get("role"), default="read")
+                if role not in ("read", "readwrite"):
+                    continue
+                item = source_map.setdefault(
+                    dbp,
+                    {
+                        "db_path": dbp,
+                        "name": Path(dbp).name,
+                        "read_vars": 0,
+                        "formula_ids": set(),
+                        "active": False,
+                    },
+                )
+                item["read_vars"] += 1
+                item["formula_ids"].add(f["id"])
+                if f["enabled"] and f["runtime"]["status"] == "ok":
+                    item["active"] = True
+
+        source_dbs: list[dict[str, Any]] = []
+        for item in sorted(
+            source_map.values(),
+            key=lambda x: (-x["read_vars"], x["name"].lower()),
+        )[:4]:
+            source_dbs.append(
+                {
+                    "db_path": item["db_path"],
+                    "name": item["name"],
+                    "read_vars": item["read_vars"],
+                    "formula_count": len(item["formula_ids"]),
+                    "active": item["active"],
+                }
+            )
+        if len(source_dbs) < 4:
+            seen_paths = {d["db_path"] for d in source_dbs}
+            for db_meta in all_dbs:
+                if db_meta["path"] in seen_paths:
+                    continue
+                source_dbs.append(
+                    {
+                        "db_path": db_meta["path"],
+                        "name": db_meta["name"],
+                        "read_vars": 0,
+                        "formula_count": 0,
+                        "active": False,
+                    }
+                )
+                seen_paths.add(db_meta["path"])
+                if len(source_dbs) >= 4:
+                    break
+
+        # 2. 按目标应用聚合输出与回写态势
+        app_map: dict[str, dict[str, Any]] = {}
+        for f in all_formulas:
+            app = str(f.get("target_app") or "scada").strip() or "scada"
+            entry = app_map.setdefault(
+                app,
+                {
+                    "app": app,
+                    "total": 0,
+                    "enabled": 0,
+                    "ok": 0,
+                    "error": 0,
+                    "written": 0,
+                },
+            )
+            entry["total"] += 1
+            if f["enabled"]:
+                entry["enabled"] += 1
+                st = f["runtime"]["status"]
+                if st == "ok":
+                    entry["ok"] += 1
+                elif st == "error":
+                    entry["error"] += 1
+                if f["runtime"]["write_back"]:
+                    entry["written"] += 1
+
+        target_apps = sorted(
+            app_map.values(), key=lambda x: (-x["enabled"], -x["total"], x["app"])
+        )[:4]
+        for fallback_app in ("scada", "agc", "pas", "fes"):
+            if len(target_apps) >= 3:
+                break
+            if not any(a["app"] == fallback_app for a in target_apps):
+                target_apps.append(
+                    {
+                        "app": fallback_app,
+                        "total": 0,
+                        "enabled": 0,
+                        "ok": 0,
+                        "error": 0,
+                        "written": 0,
+                    }
+                )
+
+        # 3. 按公式分类聚合
+        categories: list[dict[str, Any]] = []
+        for t in all_types:
+            tid = t["type_id"]
+            fs = [f for f in all_formulas if f["formula_type"] == tid]
+            categories.append(
+                {
+                    "type_id": tid,
+                    "name": t["name"],
+                    "total": len(fs),
+                    "enabled": sum(1 for f in fs if f["enabled"]),
+                    "ok": sum(1 for f in fs if f["enabled"] and f["runtime"]["status"] == "ok"),
+                    "error": sum(1 for f in fs if f["enabled"] and f["runtime"]["status"] == "error"),
+                    "written": sum(1 for f in fs if f["enabled"] and f["runtime"]["write_back"]),
+                }
+            )
+
+        return {
+            "revision": self.store.revision,
+            "summary": {
+                "total": total,
+                "enabled": enabled_cnt,
+                "disabled": total - enabled_cnt,
+                "ok": ok_cnt,
+                "error": err_cnt,
+                "idle": idle_cnt,
+                "written": written_cnt,
+                "total_runs": total_runs,
+                "health_pct": health_pct,
+                "avg_duration_ms": avg_ms,
+                "last_run_at": last_run_at,
+                "db_total": len(all_dbs),
+                "dep_edges": len(deps["edges"]),
+                "dep_alerts": int(deps["alert_count"]),
+            },
+            "source_dbs": source_dbs,
+            "target_apps": target_apps,
+            "categories": categories[:4],
+            "recent_logs": recent_logs,
+        }
+
 
 FormulaCalculator = FormulaEngine

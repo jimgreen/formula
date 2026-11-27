@@ -140,7 +140,7 @@ def create_app(
     @app.middleware("http")
     async def disable_web_asset_cache(request, call_next):
         response = await call_next(request)
-        if request.url.path in ("/", "/definitions", "/monitor") or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/dashboard", "/definitions", "/monitor") or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
@@ -159,6 +159,10 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def root_page():
+        return _serve_index()
+
+    @app.get("/dashboard", include_in_schema=False)
+    def dashboard_page():
         return _serve_index()
 
     @app.get("/definitions", include_in_schema=False)
@@ -339,6 +343,13 @@ def create_app(
         return batch.to_dict()
 
     # -------------------- 监视、历史与调度控制 --------------------
+
+    @app.get("/api/dashboard")
+    def api_dashboard():
+        """返回大屏幕主画面所需的全部聚合实时态势数据。"""
+        snap = engine.get_dashboard_snapshot()
+        snap["scheduler"] = scheduler.status()
+        return snap
 
     @app.get("/api/monitor")
     def api_monitor(

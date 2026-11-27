@@ -4,19 +4,25 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261127-9" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261127-11" />
 </head>
-<body class="workbench">
+<body class="workbench view-dashboard">
   <div class="app-shell">
-    <!-- 顶部通栏 (56px，与 SCADA workbench-topbar 完全对齐) -->
+    <!-- 顶部通栏 (56px，融合 SCADA 主桥中央徽标与工具区) -->
     <header class="workbench-topbar topbar">
       <div class="workbench-brand">
         <span class="brand-icon" aria-hidden="true">∑</span>
         <strong>
           <em data-i18n="app.brand">Formula Studio</em>
-          <span data-i18n="app.subtitle">公式定义与实时监视</span>
+          <span data-i18n="app.subtitle">公式计算与监视</span>
         </strong>
         <span id="dbPathBadge" class="path-badge" title="">—</span>
+      </div>
+
+      <div class="bridge-crest" aria-hidden="true">
+        <span class="crest-wing left"></span>
+        <strong data-i18n="dash.crestTitle">公式实时计算监控中心</strong>
+        <span class="crest-wing right"></span>
       </div>
 
       <div class="header-tools">
@@ -35,6 +41,8 @@
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           <span data-i18n="action.calcAll">全量计算</span>
         </button>
+
+        <span class="live-clock mono" id="liveClock">--:--:--</span>
 
         <div class="ui-global-controls">
           <select id="themeSelect" class="ui-theme-select" aria-label="Theme">
@@ -69,7 +77,13 @@
       <aside class="workbench-sidebar" id="workbenchSidebar">
         <div class="side-title" data-i18n="nav.workbench">工作台</div>
         <nav class="side-nav" role="tablist">
-          <button type="button" class="nav mode-tab is-active" data-view="definitions" aria-current="page">
+          <button type="button" class="nav mode-tab is-active" data-view="dashboard" aria-current="page">
+            <span>
+              <svg class="ui-nav-icon" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+            </span>
+            <b data-i18n="nav.dashboard">大屏总览</b>
+          </button>
+          <button type="button" class="nav mode-tab" data-view="definitions">
             <span>
               <svg class="ui-nav-icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h14"/><path d="M17 10l4 4-4 4"/></svg>
             </span>
@@ -142,8 +156,149 @@
           </div>
         </section>
 
+        <!-- ================= 视图 0：SCADA 风格全息大屏幕主画面 ================= -->
+        <section id="viewDashboard" class="view-pane is-active dashboard-pane">
+          <div class="screen-frame">
+            <div class="cockpit-corner tl" aria-hidden="true"></div>
+            <div class="cockpit-corner tr" aria-hidden="true"></div>
+            <div class="cockpit-corner bl" aria-hidden="true"></div>
+            <div class="cockpit-corner br" aria-hidden="true"></div>
+
+            <!-- 顶部 5 联大屏 KPI 卡片条 -->
+            <div class="hero-kpi-strip" aria-label="Core Metrics">
+              <div class="kpi-card has-icon">
+                <span class="kpi-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8M8 13h5M8 17h6"/></svg>
+                </span>
+                <div>
+                  <div class="kpi-card-label" data-i18n="dash.kpiActive">在运公式</div>
+                  <div class="kpi-val"><strong id="dashKpiActive">0</strong><span id="dashKpiTotalUnit">/ 0</span></div>
+                </div>
+              </div>
+              <div class="kpi-card has-icon">
+                <span class="kpi-icon ok" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                </span>
+                <div>
+                  <div class="kpi-card-label" data-i18n="dash.kpiHealth">计算健康率</div>
+                  <div class="kpi-val"><strong id="dashKpiHealth">100</strong><span>%</span></div>
+                </div>
+              </div>
+              <div class="kpi-card has-icon">
+                <span class="kpi-icon ok" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
+                </span>
+                <div>
+                  <div class="kpi-card-label" data-i18n="dash.kpiWritten">数据回写</div>
+                  <div class="kpi-val"><strong id="dashKpiWritten">0</strong><span data-i18n="dash.unitItems">条</span></div>
+                </div>
+              </div>
+              <div class="kpi-card has-icon">
+                <span class="kpi-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                </span>
+                <div>
+                  <div class="kpi-card-label" data-i18n="dash.kpiAvgMs">均值耗时</div>
+                  <div class="kpi-val"><strong id="dashKpiAvgMs">0.00</strong><span>ms</span></div>
+                </div>
+              </div>
+              <div class="kpi-card has-icon">
+                <span class="kpi-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </span>
+                <div>
+                  <div class="kpi-card-label" data-i18n="dash.kpiCycles">调度轮次</div>
+                  <div class="kpi-val"><strong id="dashKpiCycles">0</strong><span data-i18n="dash.unitCycles">轮</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 中央全息数据流主舞台（左：SQLite 源库 | 中：八角旋转雷达计算引擎 HUD | 右：目标应用回写） -->
+            <div class="hero-stage" id="heroStage">
+              <svg class="hero-flow-svg" id="heroFlowSvg" aria-hidden="true">
+                <defs>
+                  <filter id="heroFlowGlow" x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="2.8" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+                <g id="heroFlowTracks"></g>
+                <g id="heroFlowPaths"></g>
+              </svg>
+
+              <!-- 舞台顶部环境微标 -->
+              <div class="hero-env-badges">
+                <span class="env-chip"><span data-i18n="dash.envDbs">SQLite 库</span> <strong id="dashEnvDbs">0</strong></span>
+                <span class="env-chip"><span data-i18n="dash.envEdges">依赖边</span> <strong id="dashEnvEdges">0</strong></span>
+                <button type="button" class="env-chip env-chip-btn" id="dashEnvAlertBtn">
+                  <span data-i18n="dash.envAlerts">告警</span> <strong id="dashEnvAlerts">0</strong>
+                </button>
+              </div>
+
+              <!-- 左侧：输入数据源 SQLite 节点 -->
+              <div class="hero-col hero-col-left">
+                <div class="hero-col-tag" data-i18n="dash.colSources">SQLite 输入数据源</div>
+                <div class="hero-node-list" id="dashSourceNodes"></div>
+              </div>
+
+              <!-- 中央：八角切角全息计算引擎焦点 HUD -->
+              <div class="hero-center-hud" id="heroCenterHud">
+                <div class="hud-frame">
+                  <svg class="engine-ring" viewBox="0 0 120 120" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="hudArcGrad" x1="0" y1="0" x2="1" y2="1">
+                        <stop class="hud-grad-start" offset="0%" />
+                        <stop class="hud-grad-end" offset="100%" />
+                      </linearGradient>
+                    </defs>
+                    <circle class="hud-radar-ring" cx="60" cy="60" r="54" fill="none" stroke-width="1.4" stroke-dasharray="10 6 2 6" />
+                    <circle class="hud-ring-track" cx="60" cy="60" r="42" fill="none" stroke-width="7" />
+                    <circle id="dashHudArc" class="hud-ring-arc" cx="60" cy="60" r="42" fill="none" stroke="url(#hudArcGrad)" stroke-width="7" stroke-linecap="round" transform="rotate(-90 60 60)" stroke-dasharray="263.89" stroke-dashoffset="0" />
+                    <text x="60" y="64" text-anchor="middle" class="hud-ring-sym">∑</text>
+                  </svg>
+                  <div class="hud-readout">
+                    <div class="hud-title" data-i18n="dash.hudTitle">计算引擎健康度</div>
+                    <div class="hud-pct"><strong id="dashHudPct">100</strong><span>%</span></div>
+                    <div class="hud-sub" id="dashHudSub">OK 0 / 0 · 0.00 ms</div>
+                    <div class="hud-actions">
+                      <button type="button" id="btnDashCalcAll" class="btn btn-xs btn-primary" data-i18n="action.calcAll">全量计算</button>
+                      <button type="button" id="btnDashMonitor" class="btn btn-xs" data-i18n="nav.monitor">实时监视</button>
+                      <button type="button" id="btnDashDefine" class="btn btn-xs" data-i18n="nav.definitions">公式定义</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 右侧：目标应用回写输出节点 -->
+              <div class="hero-col hero-col-right">
+                <div class="hero-col-tag" data-i18n="dash.colTargets">目标应用回写输出</div>
+                <div class="hero-node-list" id="dashTargetNodes"></div>
+              </div>
+            </div>
+
+            <!-- 底部双联实时态势条：左侧公式分类统计 + 右侧最新计算/回写实时动态 -->
+            <div class="hero-bottom-grid">
+              <div class="hero-bottom-strip" id="dashCategoryStrip">
+                <div class="strip-badge" data-i18n="tree.title">公式分类</div>
+                <div class="mini-kpi-grid" id="dashCategoryItems"></div>
+              </div>
+
+              <div class="hero-live-feed">
+                <div class="feed-head">
+                  <span class="feed-title" data-i18n="dash.liveFeed">实时计算动态</span>
+                  <button type="button" id="btnDashMoreLogs" class="mini-btn" data-i18n="nav.monitor">实时监视</button>
+                </div>
+                <div class="feed-list" id="dashLiveFeed"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- ================= 视图 1：公式定义工作台 ================= -->
-        <section id="viewDefinitions" class="view-pane is-active">
+        <section id="viewDefinitions" class="view-pane">
           <div class="def-main" id="defMain">
             <!-- 上区：公式定义高密度表格卡片 -->
             <div class="panel def-list-panel" id="defListPanel">
@@ -645,7 +800,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261127-9"></script>
-  <script src="/static/app.js?v=20261127-9"></script>
+  <script src="/static/i18n.js?v=20261127-11"></script>
+  <script src="/static/app.js?v=20261127-11"></script>
 </body>
 </html>

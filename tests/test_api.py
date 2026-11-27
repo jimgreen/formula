@@ -34,7 +34,7 @@ def test_pages_and_full_api_workflow(tmp_path: Path):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             # 1. 页面托管与防缓存头
-            for route in ("/", "/definitions", "/monitor"):
+            for route in ("/", "/dashboard", "/definitions", "/monitor"):
                 resp = await client.get(route)
                 assert resp.status_code == 200
                 assert "Formula Studio" in resp.text
@@ -130,6 +130,19 @@ def test_pages_and_full_api_workflow(tmp_path: Path):
             mon = (await client.get("/api/monitor")).json()
             assert mon["summary"]["total"] == 1 and mon["summary"]["ok"] == 1
             assert mon["revision"] >= 1
+
+            # 3.4 大屏聚合快照接口校验
+            dash = (await client.get("/api/dashboard")).json()
+            assert dash["summary"]["total"] == 1
+            assert dash["summary"]["ok"] == 1
+            assert dash["summary"]["written"] == 1
+            assert dash["summary"]["health_pct"] == 100.0
+            assert len(dash["source_dbs"]) >= 1
+            assert dash["source_dbs"][0]["name"] == "demo.db"
+            assert any(a["app"] == "scada" and a["written"] == 1 for a in dash["target_apps"])
+            assert len(dash["recent_logs"]) >= 1
+            assert dash["recent_logs"][0]["code"] == "METER_SUM"
+            assert "scheduler" in dash
 
             # 3.5 新接口：依赖拓扑、代码重命名与未绑定变量提取
             deps = (await client.get("/api/dependencies")).json()

@@ -974,16 +974,16 @@ select option {
   overflow: hidden;
 }
 
-/* ---------------- SCADA 同款顶部通栏 (56px) ---------------- */
+/* ---------------- SCADA 同款顶部通栏 (56px，融合中央主桥徽标) ---------------- */
 
 .workbench-topbar {
   height: 56px;
   flex: 0 0 56px;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 0 20px;
+  gap: 12px;
+  padding: 0 18px;
   background: var(--bg-surface);
   color: var(--text-primary);
   border-bottom: var(--border);
@@ -994,8 +994,9 @@ select option {
 .workbench-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
 }
 
@@ -1021,6 +1022,7 @@ select option {
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--text-primary);
+  flex-shrink: 0;
 }
 
 .workbench-brand strong em {
@@ -1028,12 +1030,12 @@ select option {
 }
 
 .workbench-brand strong span {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
   border-left: var(--border);
-  margin-left: 12px;
-  padding-left: 12px;
+  margin-left: 10px;
+  padding-left: 10px;
   letter-spacing: 0.01em;
 }
 
@@ -1045,18 +1047,120 @@ select option {
   border: var(--border);
   border-radius: var(--radius-btn);
   padding: 2px 8px;
-  max-width: 280px;
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* SCADA 主桥居中梯形标题徽标 */
+.bridge-crest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 44px;
+  align-self: start;
+  padding: 4px 24px 7px;
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--bg-subtle) 100%);
+  border: 1px solid var(--border-strong);
+  border-top: 0;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 14px 100%);
+  box-shadow: 0 4px 14px var(--accent-ring);
+}
+
+.bridge-crest strong {
+  font-family: var(--font-heading);
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.crest-wing {
+  width: 24px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent));
+}
+
+.crest-wing.right {
+  background: linear-gradient(90deg, var(--accent), transparent);
+}
+
+[data-color-scheme="dark"] .bridge-crest {
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--bg-surface) 100%);
+  border-color: var(--accent);
+}
+
+[data-color-scheme="dark"] .bridge-crest strong {
+  text-shadow: 0 0 12px var(--accent-ring);
+}
+
 .header-tools {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 7px;
   min-width: 0;
   flex-shrink: 1;
+}
+
+.live-clock {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: var(--border);
+  border-radius: var(--radius-btn);
+  padding: 4px 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1540px) {
+  .workbench-topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .path-badge {
+    display: none;
+  }
+  .crest-wing {
+    display: none;
+  }
+  .bridge-crest {
+    padding: 4px 18px 6px;
+  }
+  .bridge-crest strong {
+    font-size: 15px;
+    letter-spacing: 0.06em;
+  }
+}
+
+@media (max-width: 1360px) {
+  .workbench-brand strong span {
+    display: none;
+  }
+  .live-clock {
+    display: none;
+  }
+  .bridge-crest {
+    padding: 4px 14px 6px;
+  }
+  .bridge-crest strong {
+    font-size: 14px;
+    letter-spacing: 0.04em;
+  }
+}
+
+@media (max-width: 1120px) {
+  .bridge-crest {
+    display: none;
+  }
+  .workbench-topbar {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
 }
 
 .ui-global-controls {
@@ -3025,5 +3129,811 @@ body.is-resizing-row * {
   .deps-graph-wrap {
     border-right: 0;
     border-bottom: var(--border);
+  }
+}
+
+/* ============================================================================
+ * SCADA 风格全息大屏幕主画面（viewDashboard）
+ * 严格使用已定义的 14 套官方 Theme Tokens，浅色/暗色双态清晰锐利
+ * ========================================================================== */
+
+body.view-dashboard .stats.stats-compact {
+  display: none;
+}
+
+body.view-dashboard .workbench-content {
+  padding: 10px 14px;
+}
+
+.dashboard-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.screen-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: var(--border);
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 46%, var(--accent-soft) 0%, transparent 72%),
+    linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-canvas) 100%);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+/* 科技工程微网格底纹（叠加在 screen-frame 背景上） */
+.screen-frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--border-color) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border-color) 1px, transparent 1px);
+  background-size: 40px 40px;
+  opacity: 0.32;
+  mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.9) 25%, transparent 92%);
+}
+
+[data-color-scheme="dark"] .screen-frame {
+  border-color: var(--border-strong);
+  background:
+    radial-gradient(ellipse 60% 56% at 50% 48%, var(--accent-soft) 0%, transparent 70%),
+    radial-gradient(circle at 18% 20%, var(--ok-soft) 0%, transparent 45%),
+    var(--bg-canvas);
+}
+
+[data-color-scheme="dark"] .screen-frame::before {
+  opacity: 0.42;
+}
+
+/* SCADA 四角驾驶舱角标 */
+.cockpit-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: var(--accent);
+  border-style: solid;
+  opacity: 0.65;
+  pointer-events: none;
+  z-index: 9;
+}
+
+.cockpit-corner.tl { top: 6px; left: 6px; border-width: 2px 0 0 2px; }
+.cockpit-corner.tr { top: 6px; right: 6px; border-width: 2px 2px 0 0; }
+.cockpit-corner.bl { bottom: 6px; left: 6px; border-width: 0 0 2px 2px; }
+.cockpit-corner.br { bottom: 6px; right: 6px; border-width: 0 2px 2px 0; }
+
+/* ---------------- 顶部 5 联大屏 KPI 卡片条 ---------------- */
+
+.hero-kpi-strip {
+  position: relative;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.kpi-card {
+  padding: 9px 12px;
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+  border: var(--border);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--ease), transform var(--ease);
+}
+
+.kpi-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+[data-color-scheme="dark"] .kpi-card {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34), inset 0 0 12px var(--accent-soft);
+}
+
+.kpi-card.has-icon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kpi-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-btn);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.kpi-icon.ok {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.kpi-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.kpi-card-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.2;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-val {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.kpi-val strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+
+[data-color-scheme="dark"] .kpi-val strong {
+  color: var(--accent);
+  text-shadow: 0 0 10px var(--accent-ring);
+}
+
+.kpi-val span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* ---------------- 中央全息数据流主舞台 ---------------- */
+
+.hero-stage {
+  position: relative;
+  z-index: 5;
+  flex: 1 1 auto;
+  min-height: 240px;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px dashed var(--border-color);
+  background: radial-gradient(circle at 50% 50%, var(--accent-soft) 0%, transparent 62%);
+}
+
+[data-color-scheme="dark"] .hero-stage {
+  border-color: var(--border-strong);
+  background:
+    radial-gradient(circle at 50% 50%, var(--accent-soft) 0%, transparent 56%),
+    radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0.42) 100%);
+}
+
+.hero-flow-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.flow-track {
+  fill: none;
+  stroke: var(--ok-soft);
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.flow-track.idle {
+  stroke: var(--border-color);
+  stroke-width: 2;
+  opacity: 0.55;
+}
+
+.flow-track.output {
+  stroke: var(--accent-soft);
+}
+
+.flow-path {
+  fill: none;
+  stroke: var(--ok);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 10 9;
+  filter: url(#heroFlowGlow);
+  animation: formulaFlowDash 1.15s linear infinite;
+}
+
+.flow-path.output {
+  stroke: var(--accent);
+}
+
+.flow-path.error {
+  stroke: var(--danger);
+}
+
+.flow-path.idle {
+  stroke: var(--text-tertiary);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 7;
+  filter: none;
+  animation: none;
+  opacity: 0.65;
+}
+
+@keyframes formulaFlowDash {
+  from { stroke-dashoffset: 38; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* 舞台顶部环境微标 */
+.hero-env-badges {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  z-index: 8;
+}
+
+.env-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: var(--border);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  box-shadow: var(--shadow-card);
+}
+
+.env-chip strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.env-chip-btn {
+  cursor: pointer;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+.env-chip-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.env-chip-btn.has-alert {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.env-chip-btn.has-alert strong {
+  color: var(--danger);
+}
+
+/* 左右数据流节点列 */
+.hero-col {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: clamp(190px, 23%, 268px);
+  max-height: calc(100% - 28px);
+}
+
+.hero-col-left {
+  left: 20px;
+}
+
+.hero-col-right {
+  right: 20px;
+}
+
+.hero-col-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  padding: 0 4px;
+}
+
+.hero-node-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.energy-node {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: var(--radius-btn);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: transform var(--ease), border-color var(--ease), box-shadow var(--ease);
+}
+
+.energy-node:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px var(--accent-ring);
+}
+
+.energy-node.is-active {
+  border-color: var(--ok);
+}
+
+.energy-node.is-error {
+  border-color: var(--danger);
+}
+
+[data-color-scheme="dark"] .energy-node {
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36), inset 0 0 10px var(--accent-soft);
+}
+
+[data-color-scheme="dark"] .energy-node.is-active {
+  border-color: var(--ok);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38), inset 0 0 12px var(--ok-soft);
+}
+
+.node-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.energy-node.is-active .node-icon {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.energy-node.is-error .node-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.node-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.node-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.node-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-sub {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-metric {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.node-val {
+  display: block;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ok);
+  line-height: 1.1;
+}
+
+.energy-node.is-idle .node-val {
+  color: var(--text-tertiary);
+}
+
+.energy-node.is-error .node-val {
+  color: var(--danger);
+}
+
+.node-unit {
+  display: block;
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* 中央八角切角全息计算引擎焦点 HUD */
+.hero-center-hud {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 7;
+  padding: 2px;
+  background: linear-gradient(135deg, var(--accent), var(--ok), var(--accent));
+  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
+  filter: drop-shadow(0 8px 22px var(--accent-ring));
+}
+
+.hud-frame {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 22px;
+  background: var(--bg-surface);
+  clip-path: polygon(17px 0, calc(100% - 17px) 0, 100% 17px, 100% calc(100% - 17px), calc(100% - 17px) 100%, 17px 100%, 0 calc(100% - 17px), 0 17px);
+}
+
+[data-color-scheme="dark"] .hud-frame {
+  background: radial-gradient(circle at 28% 28%, var(--bg-subtle), var(--bg-surface));
+}
+
+.engine-ring {
+  width: 104px;
+  height: 104px;
+  flex-shrink: 0;
+}
+
+.hud-grad-start {
+  stop-color: var(--accent);
+}
+
+.hud-grad-end {
+  stop-color: var(--ok);
+}
+
+.hud-radar-ring {
+  stroke: var(--accent);
+  opacity: 0.52;
+  transform-origin: 60px 60px;
+  animation: formulaHudSpin 28s linear infinite;
+}
+
+@keyframes formulaHudSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.hud-ring-track {
+  stroke: var(--border-color);
+  opacity: 0.6;
+}
+
+.hud-ring-arc {
+  transition: stroke-dashoffset 450ms ease;
+}
+
+.hud-ring-sym {
+  font-family: var(--font-heading);
+  font-size: 28px;
+  font-weight: 800;
+  fill: var(--accent);
+}
+
+.hud-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 174px;
+}
+
+.hud-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.hud-pct {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  line-height: 1;
+}
+
+.hud-pct strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 40px;
+  font-weight: 800;
+  background: linear-gradient(180deg, var(--accent) 0%, var(--ok) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hud-pct span {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ok);
+}
+
+.hud-sub {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  flex-wrap: wrap;
+}
+
+/* ---------------- 底部双联实时态势条 ---------------- */
+
+.hero-bottom-grid {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 128px;
+  min-height: 118px;
+  max-height: 142px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr);
+  gap: 10px;
+}
+
+.hero-bottom-strip,
+.hero-live-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+  border: var(--border);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-color-scheme="dark"] .hero-bottom-strip,
+[data-color-scheme="dark"] .hero-live-feed {
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34), inset 0 0 12px var(--accent-soft);
+}
+
+.hero-bottom-strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.strip-badge {
+  padding: 5px 10px;
+  border-radius: var(--radius-btn);
+  background: var(--ok-soft);
+  border: 1px solid var(--ok);
+  color: var(--ok);
+  font-weight: 700;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.mini-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.mini-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: var(--radius-btn);
+  background: var(--bg-subtle);
+  border: var(--border);
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+.mini-kpi-card:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.mini-kpi-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-kpi-nums {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mini-kpi-nums strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mini-kpi-nums span {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ok);
+}
+
+.feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.feed-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.feed-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.feed-item {
+  display: grid;
+  grid-template-columns: 58px minmax(88px, 130px) minmax(0, 1fr) 58px 54px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background var(--ease);
+}
+
+.feed-item:hover {
+  background: var(--bg-hover);
+}
+
+.feed-time {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.feed-code {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-val {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-ms {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.feed-empty {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  padding: 12px 6px;
+  text-align: center;
+}
+
+@media (max-width: 1320px) {
+  .hero-col {
+    width: clamp(174px, 21%, 220px);
+  }
+  .hero-col-left { left: 12px; }
+  .hero-col-right { right: 12px; }
+  .hud-frame {
+    gap: 12px;
+    padding: 13px 16px;
+  }
+  .engine-ring {
+    width: 88px;
+    height: 88px;
+  }
+  .hud-pct strong {
+    font-size: 34px;
+  }
+  .hud-readout {
+    min-width: 152px;
   }
 }

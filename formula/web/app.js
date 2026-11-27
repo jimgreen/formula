@@ -2,8 +2,14 @@
  * Formula Studio 前端主控脚本（零外部依赖 ES6）
  * ========================================================================== */
 
+function resolveViewFromPath(pathname) {
+  if (pathname === "/monitor") return "monitor";
+  if (pathname === "/definitions") return "definitions";
+  return "dashboard";
+}
+
 const state = {
-  view: window.location.pathname === "/monitor" ? "monitor" : "definitions",
+  view: resolveViewFromPath(window.location.pathname),
   meta: {
     workspace_root: "",
     formula_db: "",
@@ -14,6 +20,9 @@ const state = {
   types: [],
   formulas: [],
   monitorData: { summary: {}, formulas: [], scheduler: {} },
+  dashboardData: null,
+  dashSseSource: null,
+  lastDashRevision: -1,
 
   // 定义页状态
   selectedTypeId: null, // null = 全部公式
@@ -265,34 +274,321 @@ function applyTheme(themeName) {
   const sel = $("#themeSelect");
   if (sel) sel.value = chosen;
   drawTrendChart();
+  if (state.view === "dashboard") {
+    requestAnimationFrame(drawHeroFlowLines);
+  }
   if (!$("#depsModal").classList.contains("hidden") && state.depsData) {
     renderDepsSvg(state.depsData);
   }
 }
 
 function switchView(viewName, pushHistory = true) {
-  state.view = viewName === "monitor" ? "monitor" : "definitions";
+  if (viewName === "monitor") state.view = "monitor";
+  else if (viewName === "definitions") state.view = "definitions";
+  else state.view = "dashboard";
+
+  document.body.classList.toggle("view-dashboard", state.view === "dashboard");
+
   $$(".mode-tab").forEach((btn) => {
     const active = btn.dataset.view === state.view;
     btn.classList.toggle("is-active", active);
     if (active) btn.setAttribute("aria-current", "page");
     else btn.removeAttribute("aria-current");
   });
+  $("#viewDashboard").classList.toggle("is-active", state.view === "dashboard");
   $("#viewDefinitions").classList.toggle("is-active", state.view === "definitions");
   $("#viewMonitor").classList.toggle("is-active", state.view === "monitor");
+
   if (pushHistory) {
-    const targetUrl = state.view === "monitor" ? "/monitor" : "/definitions";
+    const targetUrl =
+      state.view === "monitor"
+        ? "/monitor"
+        : state.view === "definitions"
+          ? "/definitions"
+          : "/";
     if (window.location.pathname !== targetUrl) {
       window.history.pushState({}, "", targetUrl);
     }
   }
+
   if (state.view === "monitor") {
+    stopDashboardLive();
     refreshMonitor().then(() => {
       requestAnimationFrame(drawTrendChart);
     });
     startMonitorPolling();
+  } else if (state.view === "dashboard") {
+    stopMonitorPolling();
+    refreshDashboard();
+    startDashboardLive();
   } else {
     stopMonitorPolling();
+    stopDashboardLive();
+  }
+}
+
+/* ---------------- SCADA 风格大屏幕主画面渲染与动态 SVG 流线 ---------------- */
+
+function startLiveClock() {
+  const el = $("#liveClock");
+  if (!el) return;
+  const tick = () => {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    el.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  };
+  tick();
+  setInterval(tick, 1000);
+}
+
+async function refreshDashboard() {
+  try {
+    const data = await apiFetch("/api/dashboard");
+    state.dashboardData = data;
+    if (data.revision !== undefined) state.lastDashRevision = data.revision;
+    if (data.scheduler) {
+      state.meta.scheduler = data.scheduler;
+      state.monitorData.scheduler = data.scheduler;
+    }
+    updateKpiStrip(data.summary, data.scheduler);
+    renderDashboard(data);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderDashboard(data) {
+  if (!data) return;
+  const s = data.summary || {};
+  const sched = data.scheduler || state.meta.scheduler || {};
+
+  // 1. 顶部 5 联 KPI 卡
+  $("#dashKpiActive").textContent = String(s.enabled ?? 0);
+  $("#dashKpiTotalUnit").textContent = `/ ${s.total ?? 0}`;
+  const healthPct = Number(s.health_pct ?? 100);
+  const healthText = Number.isInteger(healthPct) ? String(healthPct) : healthPct.toFixed(1);
+  $("#dashKpiHealth").textContent = healthText;
+  $("#dashKpiWritten").textContent = String(s.written ?? 0);
+  $("#dashKpiAvgMs").textContent = fmtNum(s.avg_duration_ms ?? 0, 2);
+  $("#dashKpiCycles").textContent = String(sched.cycle_count ?? 0);
+
+  // 2. 舞台右上角环境微标
+  $("#dashEnvDbs").textContent = String(s.db_total ?? 0);
+  $("#dashEnvEdges").textContent = String(s.dep_edges ?? 0);
+  const alerts = Number(s.dep_alerts ?? 0);
+  $("#dashEnvAlerts").textContent = String(alerts);
+  $("#dashEnvAlertBtn").classList.toggle("has-alert", alerts > 0);
+
+  // 3. 中央八角计算引擎 HUD
+  $("#dashHudPct").textContent = healthText;
+  $("#dashHudSub").textContent = `OK ${s.ok ?? 0} / ${s.enabled ?? 0} · ${fmtNum(s.avg_duration_ms ?? 0, 2)} ms`;
+  const arc = $("#dashHudArc");
+  if (arc) {
+    const circumference = 263.89;
+    const clamped = Math.max(0, Math.min(100, healthPct));
+    arc.setAttribute("stroke-dashoffset", String((circumference * (1 - clamped / 100)).toFixed(2)));
+  }
+
+  // 4. 左侧 SQLite 输入数据源节点
+  const srcList = $("#dashSourceNodes");
+  const sources = data.source_dbs || [];
+  if (!sources.length) {
+    srcList.innerHTML = `<div class="feed-empty">—</div>`;
+  } else {
+    srcList.innerHTML = sources
+      .map((db) => {
+        const cls = db.active ? "is-active" : "is-idle";
+        const readVarsText = I18N.t("dash.readVars", { n: db.read_vars ?? 0 });
+        return `
+          <button type="button" class="energy-node ${cls}" data-dash-source="${escHtml(db.name)}" data-flow-state="${db.active ? "active" : "idle"}" title="${escHtml(db.db_path)}">
+            <span class="node-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
+            </span>
+            <span class="node-main">
+              <span class="node-name">${escHtml(db.name)}</span>
+              <span class="node-sub">${escHtml(readVarsText)}</span>
+            </span>
+            <span class="node-metric">
+              <strong class="node-val">${db.formula_count ?? 0}</strong>
+              <span class="node-unit">${escHtml(I18N.t("kpi.total"))}</span>
+            </span>
+          </button>`;
+      })
+      .join("");
+  }
+
+  // 5. 右侧目标应用回写输出节点
+  const tgtList = $("#dashTargetNodes");
+  const apps = data.target_apps || [];
+  if (!apps.length) {
+    tgtList.innerHTML = `<div class="feed-empty">—</div>`;
+  } else {
+    tgtList.innerHTML = apps
+      .map((a) => {
+        const hasErr = (a.error || 0) > 0;
+        const isActive = (a.ok || 0) > 0 || (a.written || 0) > 0;
+        const cls = hasErr ? "is-error" : isActive ? "is-active" : "is-idle";
+        const flowState = hasErr ? "error" : isActive ? "active" : "idle";
+        const writtenText = I18N.t("dash.appWritten", { w: a.written ?? 0 });
+        return `
+          <button type="button" class="energy-node ${cls}" data-dash-app="${escHtml(a.app)}" data-flow-state="${flowState}">
+            <span class="node-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </span>
+            <span class="node-main">
+              <span class="node-name">${escHtml(String(a.app || "").toUpperCase())}</span>
+              <span class="node-sub">${escHtml(writtenText)}</span>
+            </span>
+            <span class="node-metric">
+              <strong class="node-val">${a.ok ?? 0}/${a.enabled ?? 0}</strong>
+              <span class="node-unit">OK</span>
+            </span>
+          </button>`;
+      })
+      .join("");
+  }
+
+  // 6. 底部左侧：公式分类统计卡
+  const catWrap = $("#dashCategoryItems");
+  const cats = data.categories || [];
+  if (!cats.length) {
+    catWrap.innerHTML = `<div class="feed-empty">—</div>`;
+  } else {
+    catWrap.innerHTML = cats
+      .map(
+        (c) => `
+        <button type="button" class="mini-kpi-card" data-dash-cat="${c.type_id}">
+          <span class="mini-kpi-name">${escHtml(c.name)}</span>
+          <span class="mini-kpi-nums">
+            <strong>${c.enabled}/${c.total}</strong>
+            <span>OK ${c.ok}</span>
+          </span>
+        </button>`
+      )
+      .join("");
+  }
+
+  // 7. 底部右侧：最新计算与回写实时流水
+  const feedWrap = $("#dashLiveFeed");
+  const logs = data.recent_logs || [];
+  if (!logs.length) {
+    feedWrap.innerHTML = `<div class="feed-empty">—</div>`;
+  } else {
+    feedWrap.innerHTML = logs
+      .map((l) => {
+        const badge =
+          l.status === "error"
+            ? `<span class="badge badge-danger">ERR</span>`
+            : l.write_back
+              ? `<span class="badge badge-ok">WRITE</span>`
+              : `<span class="badge badge-muted">NOOP</span>`;
+        const valText =
+          l.status === "error"
+            ? l.error_message || "error"
+            : l.output_value !== null && l.output_value !== undefined
+              ? fmtNum(l.output_value, 4)
+              : "—";
+        const fCode = l.code || l.formula_code || `#${l.formula_id}`;
+        const fName = l.name || l.formula_name || fCode;
+        return `
+          <div class="feed-item" data-dash-log-fid="${l.formula_id}">
+            <span class="feed-time">${escHtml(fmtTimeShort(l.run_at))}</span>
+            <span class="feed-code" title="${escHtml(fName)}">${escHtml(fCode)}</span>
+            <span class="feed-val" title="${escHtml(valText)}">${escHtml(valText)}</span>
+            <span>${badge}</span>
+            <span class="feed-ms">${l.duration_ms != null ? `${fmtNum(l.duration_ms, 2)}ms` : "—"}</span>
+          </div>`;
+      })
+      .join("");
+  }
+
+  // 等 DOM 布局完成后计算真实坐标绘制动态 SVG 贝塞尔流线
+  requestAnimationFrame(() => requestAnimationFrame(drawHeroFlowLines));
+}
+
+function drawHeroFlowLines() {
+  if (state.view !== "dashboard") return;
+  const stage = $("#heroStage");
+  const svg = $("#heroFlowSvg");
+  const tracksG = $("#heroFlowTracks");
+  const pathsG = $("#heroFlowPaths");
+  const hud = $("#heroCenterHud");
+  if (!stage || !svg || !tracksG || !pathsG || !hud) return;
+
+  const sRect = stage.getBoundingClientRect();
+  if (sRect.width < 120 || sRect.height < 100) return;
+
+  svg.setAttribute("viewBox", `0 0 ${sRect.width} ${sRect.height}`);
+  const hRect = hud.getBoundingClientRect();
+  const hudLeftX = hRect.left - sRect.left + 8;
+  const hudRightX = hRect.right - sRect.left - 8;
+  const hudMidY = hRect.top - sRect.top + hRect.height / 2;
+
+  const leftNodes = Array.from(document.querySelectorAll("#dashSourceNodes .energy-node"));
+  const rightNodes = Array.from(document.querySelectorAll("#dashTargetNodes .energy-node"));
+
+  const trackParts = [];
+  const pathParts = [];
+
+  const appendCurve = (x1, y1, x2, y2, kind, flowState) => {
+    const dx = Math.max(36, Math.abs(x2 - x1) * 0.48);
+    const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    const idleCls = flowState === "idle" ? " idle" : "";
+    const outCls = kind === "output" ? " output" : "";
+    const errCls = flowState === "error" ? " error" : "";
+    trackParts.push(`<path class="flow-track${outCls}${idleCls}" d="${d}" />`);
+    pathParts.push(`<path class="flow-path${outCls}${errCls}${idleCls}" d="${d}" />`);
+  };
+
+  leftNodes.forEach((node, idx) => {
+    const r = node.getBoundingClientRect();
+    const x1 = r.right - sRect.left;
+    const y1 = r.top - sRect.top + r.height / 2;
+    const spread = leftNodes.length > 1 ? (idx - (leftNodes.length - 1) / 2) * 16 : 0;
+    appendCurve(x1, y1, hudLeftX, hudMidY + spread, "input", node.dataset.flowState || "idle");
+  });
+
+  rightNodes.forEach((node, idx) => {
+    const r = node.getBoundingClientRect();
+    const x2 = r.left - sRect.left;
+    const y2 = r.top - sRect.top + r.height / 2;
+    const spread = rightNodes.length > 1 ? (idx - (rightNodes.length - 1) / 2) * 16 : 0;
+    appendCurve(hudRightX, hudMidY + spread, x2, y2, "output", node.dataset.flowState || "idle");
+  });
+
+  tracksG.innerHTML = trackParts.join("");
+  pathsG.innerHTML = pathParts.join("");
+}
+
+function startDashboardLive() {
+  stopDashboardLive();
+  if (typeof EventSource === "undefined") return;
+  const es = new EventSource("/api/monitor/stream");
+  es.addEventListener("update", (ev) => {
+    if (document.hidden || state.view !== "dashboard") return;
+    try {
+      const msg = JSON.parse(ev.data || "{}");
+      if (msg.scheduler) {
+        state.meta.scheduler = msg.scheduler;
+        state.monitorData.scheduler = msg.scheduler;
+        updateSchedulerUi(msg.scheduler);
+        $("#dashKpiCycles").textContent = String(msg.scheduler.cycle_count ?? 0);
+      }
+      if (msg.revision !== undefined && msg.revision !== state.lastDashRevision) {
+        state.lastDashRevision = msg.revision;
+        refreshDashboard();
+      }
+    } catch {
+      refreshDashboard();
+    }
+  });
+  state.dashSseSource = es;
+}
+
+function stopDashboardLive() {
+  if (state.dashSseSource) {
+    state.dashSseSource.close();
+    state.dashSseSource = null;
   }
 }
 
@@ -2681,7 +2977,7 @@ function bindEvents() {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
   window.addEventListener("popstate", () => {
-    switchView(window.location.pathname === "/monitor" ? "monitor" : "definitions", false);
+    switchView(resolveViewFromPath(window.location.pathname), false);
   });
 
   $("#themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
@@ -2693,6 +2989,7 @@ function bindEvents() {
     renderFormulaList();
     renderEditor();
     renderMonitorTable();
+    if (state.dashboardData) renderDashboard(state.dashboardData);
     updateSchedulerUi(state.monitorData.scheduler || state.meta.scheduler);
     drawTrendChart();
   });
@@ -2715,7 +3012,7 @@ function bindEvents() {
 
   $("#btnOpenDeps").addEventListener("click", () => openDepsModal());
 
-  $("#btnCalcAllTop").addEventListener("click", async () => {
+  const runCalcAll = async () => {
     try {
       const res = await apiFetch("/api/calc/all", {
         method: "POST",
@@ -2730,10 +3027,59 @@ function bindEvents() {
         res.failed > 0 ? "warn" : "ok"
       );
       if (state.view === "monitor") await refreshMonitor();
+      else if (state.view === "dashboard") await refreshDashboard();
       else await refreshDefinitionsData(true);
     } catch (err) {
       toast(err.message, "error");
     }
+  };
+
+  $("#btnCalcAllTop").addEventListener("click", runCalcAll);
+
+  // 大屏幕主画面按钮与节点点击下钻交互
+  $("#btnDashCalcAll").addEventListener("click", runCalcAll);
+  $("#btnDashMonitor").addEventListener("click", () => switchView("monitor"));
+  $("#btnDashDefine").addEventListener("click", () => switchView("definitions"));
+  $("#btnDashMoreLogs").addEventListener("click", () => switchView("monitor"));
+  $("#dashEnvAlertBtn").addEventListener("click", () => openDepsModal());
+
+  $("#dashSourceNodes").addEventListener("click", async (e) => {
+    const node = e.target.closest("[data-dash-source]");
+    if (!node) return;
+    switchView("definitions");
+    await refreshDefinitionsData(false);
+    // 尝试自动定位第一个引用该 SQLite 库的公式
+    const dbName = node.dataset.dashSource || "";
+    const matched = (state.formulas || []).find((f) =>
+      (f.operands || []).some((op) => (op.db_path || "").endsWith(dbName))
+    );
+    if (matched) selectFormula(matched.id, true);
+  });
+
+  $("#dashTargetNodes").addEventListener("click", async (e) => {
+    const node = e.target.closest("[data-dash-app]");
+    if (!node) return;
+    const app = node.dataset.dashApp || "";
+    $("#monAppFilter").value = app;
+    switchView("monitor");
+  });
+
+  $("#dashCategoryItems").addEventListener("click", (e) => {
+    const card = e.target.closest("[data-dash-cat]");
+    if (!card) return;
+    const tid = Number(card.dataset.dashCat);
+    state.selectedTypeId = tid;
+    state.expandedTypes.add(tid);
+    switchView("definitions");
+    renderTypeTree();
+    renderFormulaList();
+  });
+
+  $("#dashLiveFeed").addEventListener("click", async (e) => {
+    const row = e.target.closest("[data-dash-log-fid]");
+    if (!row) return;
+    state.monSelectedId = Number(row.dataset.dashLogFid);
+    switchView("monitor");
   });
 
   // 左侧树交互
@@ -3479,10 +3825,13 @@ function bindEvents() {
     selectFormula(fid, true);
   });
 
-  // 页签切回前台自动刷新监视
+  // 页签切回前台自动刷新监视或大屏
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && state.view === "monitor") {
+    if (document.hidden) return;
+    if (state.view === "monitor") {
       refreshMonitor().catch(() => {});
+    } else if (state.view === "dashboard") {
+      refreshDashboard().catch(() => {});
     }
   });
 
@@ -3612,6 +3961,7 @@ function bindEvents() {
   });
   window.addEventListener("resize", () => {
     if (state.view === "monitor") drawTrendChart();
+    if (state.view === "dashboard") requestAnimationFrame(drawHeroFlowLines);
   });
 
   // 高危确认弹窗
@@ -3766,6 +4116,9 @@ function initSplitters() {
     if (key === "monMain" || key === "monDetail") {
       requestAnimationFrame(drawTrendChart);
     }
+    if (key === "defTree" && state.view === "dashboard") {
+      requestAnimationFrame(drawHeroFlowLines);
+    }
   };
 
   const toggleCollapse = (key) => {
@@ -3848,6 +4201,7 @@ function initSplitters() {
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
         if (state.view === "monitor") requestAnimationFrame(drawTrendChart);
+        if (state.view === "dashboard") requestAnimationFrame(drawHeroFlowLines);
       };
 
       window.addEventListener("pointermove", onMove);
@@ -3867,6 +4221,7 @@ async function bootstrap() {
   applyTheme(savedTheme);
   $("#langSelect").value = I18N.lang;
   I18N.apply();
+  startLiveClock();
   initSplitters();
   bindEvents();
 
