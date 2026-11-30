@@ -444,6 +444,7 @@ function applyLanguage(lang) {
   updateSchedulerUi(state.monitorData.scheduler || state.meta.scheduler);
   updateFilterBadges();
   drawTrendChart();
+  requestAnimationFrame(() => syncSideNavIndicator(true));
 }
 
 function applyTheme(themeName) {
@@ -481,6 +482,7 @@ function switchView(viewName, pushHistory = true) {
     if (active) btn.setAttribute("aria-current", "page");
     else btn.removeAttribute("aria-current");
   });
+  syncSideNavIndicator(false);
   $("#viewDashboard").classList.toggle("is-active", state.view === "dashboard");
   $("#viewDefinitions").classList.toggle("is-active", state.view === "definitions");
   $("#viewMonitor").classList.toggle("is-active", state.view === "monitor");
@@ -939,14 +941,35 @@ function renderTypeFilters() {
   if (cur) sel.value = cur;
 }
 
-/* ---------------- 左侧分类与公式树 ---------------- */
+/* ---------------- 左侧分类与公式树（手风琴平滑过渡 + 图标轨短标 + 拖拽排序句柄） ---------------- */
+
+const DRAG_GRIP_SVG = `<svg viewBox="0 0 10 14" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg>`;
+const ACC_CARET_SVG = `<svg class="acc-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 2.5 8 6 4 9.5"/></svg>`;
+const ALL_TYPE_ICON_SVG = `<svg class="ui-nav-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`;
+
+function getCategoryGlyph(name) {
+  const txt = String(name || "").trim();
+  if (!txt) return "#";
+  return Array.from(txt)[0].toUpperCase();
+}
 
 function renderTypeTree() {
   const container = $("#typeTreeContainer");
+  if (!container) return;
   const kw = ($("#treeSearchInput").value || "").trim().toLowerCase();
 
+  // 确保当前选中公式所属分类首次加载默认展开
+  if (state.selectedFormulaId) {
+    const activeF = state.formulas.find((f) => f.id === state.selectedFormulaId);
+    if (activeF && activeF.formula_type != null && !state._autoExpandedInit) {
+      state.expandedTypes.add(activeF.formula_type);
+      state._autoExpandedInit = true;
+    }
+  }
+
   let html = `
-    <div class="tree-node ${state.selectedTypeId === null ? "is-selected" : ""}" data-type-all="1">
+    <div class="tree-node tree-node-all ${state.selectedTypeId === null ? "is-selected" : ""}" data-type-all="1" data-flyout-kind="all" tabindex="0">
+      <span class="tree-rail-icon" aria-hidden="true">${ALL_TYPE_ICON_SVG}</span>
       <span class="tree-label">${escHtml(I18N.t("tree.all"))}</span>
       <span class="tree-count">${state.formulas.length}</span>
     </div>
@@ -966,31 +989,52 @@ function renderTypeTree() {
 
     const expanded = kw ? true : state.expandedTypes.has(t.type_id);
     const isSel = state.selectedTypeId === t.type_id;
-    html += `
-      <div class="tree-node ${isSel ? "is-selected" : ""}" data-type-id="${t.type_id}">
-        <span class="tree-toggle" data-toggle-type="${t.type_id}">${expanded ? "▾" : "▸"}</span>
-        <span class="tree-label" title="${escHtml(t.name)}">${escHtml(t.name)}</span>
-        <span class="tree-ops">
-          <button type="button" class="tree-op-btn" data-edit-type="${t.type_id}" title="${escHtml(I18N.t("tree.editType"))}">✎</button>
-          <button type="button" class="tree-op-btn is-danger" data-clear-type="${t.type_id}" title="${escHtml(I18N.t("tree.clearType"))}">⊘</button>
-          <button type="button" class="tree-op-btn is-danger" data-del-type="${t.type_id}" title="${escHtml(I18N.t("tree.delType"))}">✕</button>
-        </span>
-        <span class="tree-count">${children.length}</span>
-      </div>
-    `;
-    if (expanded) {
-      for (const f of matchingChildren) {
+    const childrenHtml = matchingChildren
+      .map((f) => {
         const fSel = state.selectedFormulaId === f.id;
-        html += `
+        return `
           <div class="tree-node tree-node-child ${fSel ? "is-selected" : ""}" data-tree-fid="${f.id}">
             <span class="tree-label" title="${escHtml(f.code)} · ${escHtml(f.name)}">${escHtml(f.name)}</span>
             <span class="mono-muted">${escHtml(f.code)}</span>
           </div>
         `;
-      }
-    }
+      })
+      .join("");
+
+    html += `
+      <div class="acc-group sortable-item ${expanded ? "is-open" : ""}" data-acc-type="${t.type_id}">
+        <div class="tree-node tree-node-type ${isSel ? "is-selected" : ""}" data-type-id="${t.type_id}" data-flyout-kind="type" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
+          <span class="tree-drag-handle" data-drag-type="${t.type_id}" title="${escHtml(I18N.t("sidebar.dragTypeHint"))}" aria-hidden="true">${DRAG_GRIP_SVG}</span>
+          <span class="tree-toggle" data-toggle-type="${t.type_id}" aria-hidden="true">${ACC_CARET_SVG}</span>
+          <span class="tree-rail-icon" aria-hidden="true">${escHtml(getCategoryGlyph(t.name))}</span>
+          <span class="tree-label" title="${escHtml(t.name)}">${escHtml(t.name)}</span>
+          <span class="tree-ops">
+            <button type="button" class="tree-op-btn" data-edit-type="${t.type_id}" title="${escHtml(I18N.t("tree.editType"))}">✎</button>
+            <button type="button" class="tree-op-btn is-danger" data-clear-type="${t.type_id}" title="${escHtml(I18N.t("tree.clearType"))}">⊘</button>
+            <button type="button" class="tree-op-btn is-danger" data-del-type="${t.type_id}" title="${escHtml(I18N.t("tree.delType"))}">✕</button>
+          </span>
+          <span class="tree-count">${children.length}</span>
+        </div>
+        <div class="acc-children">
+          <div class="acc-inner">${childrenHtml}</div>
+        </div>
+      </div>
+    `;
   }
   container.innerHTML = html;
+}
+
+function setAccordionGroupOpen(tid, open) {
+  if (open) state.expandedTypes.add(tid);
+  else state.expandedTypes.delete(tid);
+  const group = $(`#typeTreeContainer .acc-group[data-acc-type="${tid}"]`);
+  if (group) {
+    group.classList.toggle("is-open", open);
+    const head = group.querySelector(".tree-node-type");
+    if (head) head.setAttribute("aria-expanded", open ? "true" : "false");
+    return true;
+  }
+  return false;
 }
 
 /* ---------------- 公式定义高密度主表 ---------------- */
@@ -3721,16 +3765,16 @@ function bindEvents() {
     switchView("monitor");
   });
 
-  // 左侧树交互
+  // 左侧树交互（平滑手风琴展开/收起）
   $("#treeSearchInput").addEventListener("input", () => renderTypeTree());
   $("#btnToggleAllTypes").addEventListener("click", () => {
     const allIds = (state.types || []).map((t) => t.type_id);
-    if (state.expandedTypes.size >= allIds.length && allIds.length > 0) {
-      state.expandedTypes.clear();
-    } else {
-      allIds.forEach((id) => state.expandedTypes.add(id));
-    }
-    renderTypeTree();
+    const shouldExpand = !(state.expandedTypes.size >= allIds.length && allIds.length > 0);
+    let updatedInPlace = true;
+    allIds.forEach((id) => {
+      if (!setAccordionGroupOpen(id, shouldExpand)) updatedInPlace = false;
+    });
+    if (!updatedInPlace) renderTypeTree();
   });
   $("#btnRefreshAll").addEventListener("click", () => refreshDefinitionsData(true));
   $("#btnNewType").addEventListener("click", () => {
@@ -3792,13 +3836,16 @@ function bindEvents() {
       });
       return;
     }
+    if (e.target.closest("[data-drag-type]")) {
+      e.stopPropagation();
+      return;
+    }
     const toggleBtn = e.target.closest("[data-toggle-type]");
     if (toggleBtn) {
       e.stopPropagation();
       const tid = Number(toggleBtn.dataset.toggleType);
-      if (state.expandedTypes.has(tid)) state.expandedTypes.delete(tid);
-      else state.expandedTypes.add(tid);
-      renderTypeTree();
+      const nextOpen = !state.expandedTypes.has(tid);
+      if (!setAccordionGroupOpen(tid, nextOpen)) renderTypeTree();
       return;
     }
     const childEl = e.target.closest("[data-tree-fid]");
@@ -3806,6 +3853,7 @@ function bindEvents() {
       if (state.view !== "definitions") switchView("definitions");
       selectFormula(Number(childEl.dataset.treeFid), true);
       closeHoverSidebar(true);
+      hideSidebarFlyout(true);
       return;
     }
     const allEl = e.target.closest("[data-type-all]");
@@ -3815,15 +3863,28 @@ function bindEvents() {
       renderTypeTree();
       renderFormulaList();
       closeHoverSidebar(true);
+      hideSidebarFlyout(true);
       return;
     }
     const typeEl = e.target.closest("[data-type-id]");
     if (typeEl) {
       const tid = Number(typeEl.dataset.typeId);
+      if (isSidebarRailActive()) {
+        openSidebarCategoryFlyout(typeEl, tid);
+        return;
+      }
+      const prevSelected = state.selectedTypeId === tid;
       state.selectedTypeId = tid;
-      state.expandedTypes.add(tid);
+      if (prevSelected) {
+        const nextOpen = !state.expandedTypes.has(tid);
+        if (!setAccordionGroupOpen(tid, nextOpen)) renderTypeTree();
+      } else {
+        setAccordionGroupOpen(tid, true);
+        $$("#typeTreeContainer .tree-node").forEach((n) => {
+          n.classList.toggle("is-selected", Number(n.dataset.typeId) === tid);
+        });
+      }
       if (state.view !== "definitions") switchView("definitions");
-      renderTypeTree();
       renderFormulaList();
       closeHoverSidebar(true);
     }
@@ -4709,16 +4770,82 @@ function bindEvents() {
   });
 }
 
-/* ---------------- 左侧栏双模式（悬浮 / 内嵌）与显隐控制器 ---------------- */
+/* ---------------- 左侧栏高质感 6 项交互控制器 ---------------- */
 
 const SIDEBAR_MODE_KEY = "formula_sidebar_mode";
 const SIDEBAR_DOCKED_HIDDEN_KEY = "formula_sidebar_docked_hidden";
+const SIDEBAR_RAIL_KEY = "formula_sidebar_rail";
+const SIDEBAR_WIDTH_KEY = "formula_sidebar_width";
+const SIDEBAR_MIN_W = 168;
+const SIDEBAR_MAX_W = 360;
 
 let sidebarMode = "overlay"; // "overlay"（悬浮，默认） | "docked"（内嵌）
 let sidebarDockedHidden = false;
+let sidebarRail = false; // 内嵌模式下的紧凑图标轨（56px）
 let sidebarCloseTimer = null;
 let pointerInSidebar = false;
 let sidebarSuppressHoverUntil = 0;
+let sidebarResizing = false;
+let flyoutCloseTimer = null;
+let flyoutAnchorEl = null;
+
+function isSidebarRailActive() {
+  return sidebarMode === "docked" && sidebarRail && !sidebarDockedHidden;
+}
+
+function getDefaultSidebarWidth() {
+  return I18N.lang === "zh-CN" ? 224 : 236;
+}
+
+function applySidebarWidth(widthPx, persist = false) {
+  const clamped = Math.max(SIDEBAR_MIN_W, Math.min(SIDEBAR_MAX_W, Math.round(widthPx)));
+  document.documentElement.style.setProperty("--sidebar-w", `${clamped}px`);
+  if (persist) {
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped));
+    } catch {
+      // 忽略存储限制
+    }
+  }
+  return clamped;
+}
+
+function resetSidebarWidth() {
+  document.documentElement.style.removeProperty("--sidebar-w");
+  try {
+    localStorage.removeItem(SIDEBAR_WIDTH_KEY);
+  } catch {
+    // 忽略存储限制
+  }
+  syncSideNavIndicator(true);
+  window.dispatchEvent(new Event("resize"));
+  redrawActiveCanvas();
+}
+
+/** ① 滑动指示器：GPU 合成平滑追随当前激活导航项 */
+function syncSideNavIndicator(instant = false) {
+  const navEl = $("#sideNav");
+  const indicatorEl = $("#sideNavIndicator");
+  if (!navEl || !indicatorEl) return;
+  const activeEl = navEl.querySelector(".mode-tab.is-active");
+  if (!activeEl) {
+    indicatorEl.style.opacity = "0";
+    return;
+  }
+  const navRect = navEl.getBoundingClientRect();
+  const itemRect = activeEl.getBoundingClientRect();
+  if (itemRect.height <= 0) return;
+
+  const y = itemRect.top - navRect.top + navEl.scrollTop;
+  if (instant) indicatorEl.style.transition = "none";
+  indicatorEl.style.transform = `translate3d(0, ${Math.round(y)}px, 0)`;
+  indicatorEl.style.height = `${Math.round(itemRect.height)}px`;
+  indicatorEl.classList.add("is-ready");
+  if (instant) {
+    indicatorEl.getBoundingClientRect();
+    indicatorEl.style.transition = "";
+  }
+}
 
 function redrawActiveCanvas() {
   requestAnimationFrame(() =>
@@ -4734,13 +4861,19 @@ function applySidebarModeUi() {
   const modeBtn = $("#btnSidebarMode");
   const modeLabel = $("#sidebarModeLabel");
   const modeIcon = $("#sidebarModeIcon");
+  const railBtn = $("#btnSidebarRail");
   if (!shell) return;
 
   const isDocked = sidebarMode === "docked";
+  const isRail = isDocked && sidebarRail && !sidebarDockedHidden;
   shell.classList.toggle("sidebar-docked", isDocked);
   shell.classList.toggle("sidebar-hidden", isDocked && sidebarDockedHidden);
+  shell.classList.toggle("sidebar-rail", isRail);
   if (isDocked) {
     shell.classList.remove("sidebar-open");
+  }
+  if (!isRail) {
+    hideSidebarFlyout(true);
   }
   if (modeBtn) modeBtn.classList.toggle("is-docked", isDocked);
   if (modeLabel) {
@@ -4751,6 +4884,11 @@ function applySidebarModeUi() {
       ? `<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>`
       : `<rect x="3" y="4" width="10" height="16" rx="2"/><path d="M16 7h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-4"/>`;
   }
+  if (railBtn) {
+    railBtn.setAttribute("aria-pressed", isRail ? "true" : "false");
+    railBtn.title = I18N.t(isRail ? "sidebar.railExpand" : "sidebar.railToggle");
+  }
+  requestAnimationFrame(() => syncSideNavIndicator(true));
 }
 
 function setSidebarMode(nextMode) {
@@ -4772,12 +4910,44 @@ function setSidebarMode(nextMode) {
       sidebarCloseTimer = null;
     }
   } else {
-    // 切回悬浮模式后先保持展开，鼠标离开左栏后自动隐藏
+    sidebarRail = false;
+    try {
+      localStorage.setItem(SIDEBAR_RAIL_KEY, "0");
+    } catch {
+      // 忽略存储限制
+    }
     pointerInSidebar = true;
     openHoverSidebar();
   }
   applySidebarModeUi();
+  window.dispatchEvent(new Event("resize"));
   redrawActiveCanvas();
+}
+
+/** ② 折叠式侧边栏图标轨切换（56px <-> 展开宽） */
+function setSidebarRail(nextRail) {
+  sidebarRail = Boolean(nextRail);
+  if (sidebarRail) {
+    sidebarMode = "docked";
+    sidebarDockedHidden = false;
+    try {
+      localStorage.setItem(SIDEBAR_MODE_KEY, "docked");
+      localStorage.setItem(SIDEBAR_DOCKED_HIDDEN_KEY, "0");
+    } catch {
+      // 忽略存储限制
+    }
+  }
+  try {
+    localStorage.setItem(SIDEBAR_RAIL_KEY, sidebarRail ? "1" : "0");
+  } catch {
+    // 忽略存储限制
+  }
+  applySidebarModeUi();
+  setTimeout(() => {
+    syncSideNavIndicator(true);
+    window.dispatchEvent(new Event("resize"));
+    redrawActiveCanvas();
+  }, 210);
 }
 
 function setDockedSidebarHidden(hidden) {
@@ -4788,6 +4958,7 @@ function setDockedSidebarHidden(hidden) {
     // 忽略存储限制
   }
   applySidebarModeUi();
+  window.dispatchEvent(new Event("resize"));
   redrawActiveCanvas();
 }
 
@@ -4799,18 +4970,22 @@ function openHoverSidebar() {
     sidebarCloseTimer = null;
   }
   const shell = $("#workbenchShell");
-  if (shell) shell.classList.add("sidebar-open");
+  if (shell) {
+    shell.classList.add("sidebar-open");
+    requestAnimationFrame(() => syncSideNavIndicator(true));
+  }
 }
 
 function closeHoverSidebar(immediate = false) {
   if (sidebarMode !== "overlay") return;
+  if (sidebarResizing) return;
   if (sidebarCloseTimer) {
     clearTimeout(sidebarCloseTimer);
     sidebarCloseTimer = null;
   }
   const doClose = () => {
     const shell = $("#workbenchShell");
-    if (!shell) return;
+    if (!shell || sidebarResizing) return;
     const searchInput = $("#treeSearchInput");
     if (!immediate && searchInput && document.activeElement === searchInput) {
       return;
@@ -4826,40 +5001,419 @@ function closeHoverSidebar(immediate = false) {
 
 function hideSidebarNow() {
   pointerInSidebar = false;
+  hideSidebarFlyout(true);
   if (sidebarMode === "docked") {
     setDockedSidebarHidden(true);
   } else {
-    // 主动点击隐藏后短时抑制左边缘误触发，避免鼠标刚点完立刻弹回
     sidebarSuppressHoverUntil = Date.now() + 360;
     closeHoverSidebar(true);
   }
+}
+
+/** ④ 根级防裁切浮出菜单（Flyout Popover）定位与延迟关闭容错 */
+function cancelFlyoutClose() {
+  if (flyoutCloseTimer) {
+    clearTimeout(flyoutCloseTimer);
+    flyoutCloseTimer = null;
+  }
+}
+
+function hideSidebarFlyout(immediate = false) {
+  cancelFlyoutClose();
+  const flyout = $("#sidebarFlyout");
+  if (!flyout) return;
+  const doHide = () => {
+    flyout.classList.add("hidden");
+    flyout.classList.remove("is-tooltip");
+    flyout.setAttribute("aria-hidden", "true");
+    flyoutAnchorEl = null;
+  };
+  if (immediate) doHide();
+  else flyoutCloseTimer = setTimeout(doHide, 150);
+}
+
+function positionSidebarFlyout(triggerEl, flyoutEl) {
+  const r = triggerEl.getBoundingClientRect();
+  const sidebar = $("#workbenchSidebar");
+  const anchorRight = sidebar ? Math.max(r.right, sidebar.getBoundingClientRect().right) : r.right;
+  flyoutEl.classList.remove("hidden");
+  flyoutEl.setAttribute("aria-hidden", "false");
+  const fw = flyoutEl.offsetWidth || 220;
+  const fh = flyoutEl.offsetHeight || 40;
+  const top = Math.min(window.innerHeight - fh - 8, Math.max(8, r.top));
+  const left = Math.min(window.innerWidth - fw - 8, anchorRight + 6);
+  flyoutEl.style.top = `${Math.round(top)}px`;
+  flyoutEl.style.left = `${Math.round(left)}px`;
+}
+
+function openSidebarTooltipFlyout(triggerEl, labelText) {
+  const flyout = $("#sidebarFlyout");
+  if (!flyout || !triggerEl) return;
+  cancelFlyoutClose();
+  flyoutAnchorEl = triggerEl;
+  flyout.classList.add("is-tooltip");
+  flyout.innerHTML = escHtml(labelText);
+  positionSidebarFlyout(triggerEl, flyout);
+}
+
+function openSidebarCategoryFlyout(triggerEl, typeId) {
+  const flyout = $("#sidebarFlyout");
+  if (!flyout || !triggerEl) return;
+  const t = state.types.find((item) => item.type_id === typeId);
+  if (!t) return;
+  cancelFlyoutClose();
+  flyoutAnchorEl = triggerEl;
+  flyout.classList.remove("is-tooltip");
+
+  const children = state.formulas.filter((f) => f.formula_type === typeId);
+  const itemsHtml = children.length
+    ? children
+        .map((f) => {
+          const sel = state.selectedFormulaId === f.id;
+          return `
+            <button type="button" class="flyout-item ${sel ? "is-selected" : ""}" data-flyout-fid="${f.id}">
+              <span class="flyout-item-name" title="${escHtml(f.name)}">${escHtml(f.name)}</span>
+              <span class="flyout-item-code">${escHtml(f.code)}</span>
+            </button>
+          `;
+        })
+        .join("")
+    : `<div class="flyout-empty">${escHtml(I18N.t("sidebar.emptyCategory"))}</div>`;
+
+  flyout.innerHTML = `
+    <div class="flyout-head">
+      <span class="flyout-title">${escHtml(t.name)} (${children.length})</span>
+      <button type="button" class="flyout-action" data-flyout-type="${t.type_id}">${escHtml(I18N.t("sidebar.viewCategory"))}</button>
+    </div>
+    <div class="flyout-list">${itemsHtml}</div>
+  `;
+  positionSidebarFlyout(triggerEl, flyout);
+}
+
+function initSidebarFlyout() {
+  const sidebar = $("#workbenchSidebar");
+  const flyout = $("#sidebarFlyout");
+  if (!sidebar || !flyout) return;
+
+  // 图标轨模式悬停主导航项显示轻量名称浮签
+  $$("#sideNav .mode-tab").forEach((btn) => {
+    btn.addEventListener("mouseenter", () => {
+      if (!isSidebarRailActive()) return;
+      const lbl = btn.querySelector(".nav-label");
+      if (lbl) openSidebarTooltipFlyout(btn, lbl.textContent.trim());
+    });
+    btn.addEventListener("mouseleave", () => {
+      if (isSidebarRailActive()) hideSidebarFlyout(false);
+    });
+  });
+
+  // 图标轨模式悬停分类图标按钮弹出完整公式子菜单
+  const tree = $("#typeTreeContainer");
+  if (tree) {
+    tree.addEventListener("mouseover", (e) => {
+      if (!isSidebarRailActive()) return;
+      const node = e.target.closest(".tree-node[data-flyout-kind]");
+      if (!node || node === flyoutAnchorEl) return;
+      if (node.dataset.flyoutKind === "all") {
+        openSidebarTooltipFlyout(node, `${I18N.t("tree.all")} (${state.formulas.length})`);
+      } else if (node.dataset.flyoutKind === "type") {
+        openSidebarCategoryFlyout(node, Number(node.dataset.typeId));
+      }
+    });
+    tree.addEventListener("mouseleave", () => {
+      if (isSidebarRailActive()) hideSidebarFlyout(false);
+    });
+  }
+
+  // 鼠标移入浮层取消关闭计时，移出后 150ms 容错关闭
+  flyout.addEventListener("mouseenter", () => cancelFlyoutClose());
+  flyout.addEventListener("mouseleave", () => hideSidebarFlyout(false));
+
+  // 浮层内部点击直达公式编辑或按分类筛选
+  flyout.addEventListener("click", (e) => {
+    const fBtn = e.target.closest("[data-flyout-fid]");
+    if (fBtn) {
+      const fid = Number(fBtn.dataset.flyoutFid);
+      if (state.view !== "definitions") switchView("definitions");
+      selectFormula(fid, true);
+      hideSidebarFlyout(true);
+      return;
+    }
+    const tBtn = e.target.closest("[data-flyout-type]");
+    if (tBtn) {
+      const tid = Number(tBtn.dataset.flyoutType);
+      state.selectedTypeId = tid;
+      state.expandedTypes.add(tid);
+      if (state.view !== "definitions") switchView("definitions");
+      renderTypeTree();
+      renderFormulaList();
+      hideSidebarFlyout(true);
+    }
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (flyout.classList.contains("hidden")) return;
+    if (flyout.contains(e.target) || sidebar.contains(e.target)) return;
+    hideSidebarFlyout(true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !flyout.classList.contains("hidden")) {
+      hideSidebarFlyout(true);
+    }
+  });
+}
+
+/** ⑤ 拖拽调整侧边栏宽度（Pointer Events + 双击恢复默认宽度） */
+function initSidebarResizer() {
+  const resizer = $("#sidebarResizer");
+  const sidebar = $("#workbenchSidebar");
+  if (!resizer || !sidebar) return;
+
+  try {
+    const savedW = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (Number.isFinite(savedW) && savedW >= SIDEBAR_MIN_W && savedW <= SIDEBAR_MAX_W) {
+      applySidebarWidth(savedW, false);
+    }
+  } catch {
+    // 忽略存储限制
+  }
+
+  let startX = 0;
+  let startW = 0;
+
+  resizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || isSidebarRailActive()) return;
+    e.preventDefault();
+    sidebarResizing = true;
+    startX = e.clientX;
+    startW = sidebar.getBoundingClientRect().width || getDefaultSidebarWidth();
+    resizer.classList.add("is-dragging");
+    document.body.classList.add("is-resizing-col");
+    try {
+      resizer.setPointerCapture(e.pointerId);
+    } catch {
+      // 忽略不支持捕获的设备
+    }
+  });
+
+  resizer.addEventListener("pointermove", (e) => {
+    if (!sidebarResizing) return;
+    const nextW = startW + (e.clientX - startX);
+    applySidebarWidth(nextW, false);
+  });
+
+  const finishResize = (e) => {
+    if (!sidebarResizing) return;
+    sidebarResizing = false;
+    resizer.classList.remove("is-dragging");
+    document.body.classList.remove("is-resizing-col");
+    if (e && e.pointerId != null) {
+      try {
+        resizer.releasePointerCapture(e.pointerId);
+      } catch {
+        // 忽略释放异常
+      }
+    }
+    const finalW = sidebar.getBoundingClientRect().width || getDefaultSidebarWidth();
+    applySidebarWidth(finalW, true);
+    syncSideNavIndicator(true);
+    window.dispatchEvent(new Event("resize"));
+    redrawActiveCanvas();
+  };
+
+  resizer.addEventListener("pointerup", finishResize);
+  resizer.addEventListener("pointercancel", finishResize);
+  resizer.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    resetSidebarWidth();
+  });
+}
+
+/** ⑥ 公式分类拖拽排序 + Alt+↑/↓ 键盘微调并调用后端 PUT /api/types/{type_id} 持久化 */
+async function commitTypeReorder(newOrderIds) {
+  const byId = new Map(state.types.map((t) => [t.type_id, t]));
+  const reordered = newOrderIds.map((id) => byId.get(id)).filter(Boolean);
+  if (reordered.length !== state.types.length) return;
+
+  const updates = [];
+  reordered.forEach((t, idx) => {
+    const nextSort = (idx + 1) * 10;
+    if (t.sort_order !== nextSort) {
+      t.sort_order = nextSort;
+      updates.push({ type_id: t.type_id, sort_order: nextSort });
+    }
+  });
+  state.types = reordered;
+  renderTypeTree();
+  renderTypeFilters();
+
+  if (!updates.length) return;
+  try {
+    await Promise.all(
+      updates.map((u) =>
+        apiFetch(`/api/types/${u.type_id}`, {
+          method: "PUT",
+          body: JSON.stringify({ sort_order: u.sort_order }),
+        })
+      )
+    );
+    toast(I18N.t("toast.typeReordered"), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+    await refreshDefinitionsData(true);
+  }
+}
+
+function initTypeTreeReorder() {
+  const tree = $("#typeTreeContainer");
+  if (!tree) return;
+
+  let dragTypeId = null;
+  let dropTargetId = null;
+  let dropPosition = "before";
+
+  const clearDropMarkers = () => {
+    tree.querySelectorAll(".acc-group.drop-before, .acc-group.drop-after").forEach((el) => {
+      el.classList.remove("drop-before", "drop-after");
+    });
+    dropTargetId = null;
+  };
+
+  // 仅按下显式 6 点拖拽句柄时临时开启 draggable，彻底杜绝与单击/行内按钮冲突
+  tree.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest("[data-drag-type]");
+    if (!handle) return;
+    const group = handle.closest(".acc-group");
+    if (group) group.setAttribute("draggable", "true");
+  });
+
+  document.addEventListener("pointerup", () => {
+    if (dragTypeId !== null) return;
+    tree.querySelectorAll('.acc-group[draggable="true"]').forEach((g) => g.removeAttribute("draggable"));
+  });
+
+  tree.addEventListener("dragstart", (e) => {
+    const group = e.target.closest(".acc-group[data-acc-type]");
+    if (!group || group.getAttribute("draggable") !== "true") {
+      e.preventDefault();
+      return;
+    }
+    dragTypeId = Number(group.dataset.accType);
+    group.classList.add("is-dragging");
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", String(dragTypeId));
+    }
+  });
+
+  tree.addEventListener("dragover", (e) => {
+    if (dragTypeId === null) return;
+    const targetGroup = e.target.closest(".acc-group[data-acc-type]");
+    if (!targetGroup) return;
+    const tid = Number(targetGroup.dataset.accType);
+    if (tid === dragTypeId) {
+      clearDropMarkers();
+      return;
+    }
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const head = targetGroup.querySelector(".tree-node-type") || targetGroup;
+    const rect = head.getBoundingClientRect();
+    const pos = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    if (dropTargetId !== tid || dropPosition !== pos) {
+      clearDropMarkers();
+      dropTargetId = tid;
+      dropPosition = pos;
+      targetGroup.classList.add(pos === "before" ? "drop-before" : "drop-after");
+    }
+  });
+
+  tree.addEventListener("drop", (e) => {
+    if (dragTypeId === null || dropTargetId === null) return;
+    e.preventDefault();
+    const ids = state.types.map((t) => t.type_id).filter((id) => id !== dragTypeId);
+    let idx = ids.indexOf(dropTargetId);
+    if (idx < 0) return;
+    if (dropPosition === "after") idx += 1;
+    ids.splice(idx, 0, dragTypeId);
+    clearDropMarkers();
+    dragTypeId = null;
+    commitTypeReorder(ids);
+  });
+
+  tree.addEventListener("dragend", () => {
+    tree.querySelectorAll(".acc-group").forEach((g) => {
+      g.classList.remove("is-dragging");
+      g.removeAttribute("draggable");
+    });
+    clearDropMarkers();
+    dragTypeId = null;
+  });
+
+  // 键盘无障碍支持：选中分类按 Alt + ↑ / ↓ 微调排序
+  tree.addEventListener("keydown", (e) => {
+    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    const node = e.target.closest(".tree-node-type[data-type-id]");
+    if (!node) return;
+    e.preventDefault();
+    const tid = Number(node.dataset.typeId);
+    const ids = state.types.map((t) => t.type_id);
+    const curIdx = ids.indexOf(tid);
+    const nextIdx = e.key === "ArrowUp" ? curIdx - 1 : curIdx + 1;
+    if (curIdx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
+    [ids[curIdx], ids[nextIdx]] = [ids[nextIdx], ids[curIdx]];
+    commitTypeReorder(ids).then(() => {
+      const moved = $(`#typeTreeContainer .tree-node-type[data-type-id="${tid}"]`);
+      if (moved) moved.focus();
+    });
+  });
 }
 
 function initHoverSidebar() {
   const shell = $("#workbenchShell");
   const trigger = $("#sidebarEdgeTrigger");
   const sidebar = $("#workbenchSidebar");
+  const navEl = $("#sideNav");
   const searchInput = $("#treeSearchInput");
   const modeBtn = $("#btnSidebarMode");
+  const railBtn = $("#btnSidebarRail");
   const hideBtn = $("#btnSidebarHide");
   if (!shell || !trigger || !sidebar) return;
 
-  // 恢复上次保存的模式与内嵌显隐状态（默认：悬浮模式 + 隐藏满屏）
+  // 恢复上次保存的模式、图标轨与显隐状态（默认：悬浮模式 + 隐藏满屏）
   try {
     const savedMode = localStorage.getItem(SIDEBAR_MODE_KEY);
     if (savedMode === "docked" || savedMode === "overlay") {
       sidebarMode = savedMode;
     }
     sidebarDockedHidden = localStorage.getItem(SIDEBAR_DOCKED_HIDDEN_KEY) === "1";
+    sidebarRail = localStorage.getItem(SIDEBAR_RAIL_KEY) === "1";
   } catch {
     sidebarMode = "overlay";
     sidebarDockedHidden = false;
+    sidebarRail = false;
   }
   applySidebarModeUi();
+  initSidebarResizer();
+  initSidebarFlyout();
+  initTypeTreeReorder();
+
+  if (typeof ResizeObserver !== "undefined" && navEl) {
+    const navRo = new ResizeObserver(() => syncSideNavIndicator(true));
+    navRo.observe(navEl);
+  }
+  requestAnimationFrame(() => syncSideNavIndicator(true));
 
   if (modeBtn) {
     modeBtn.addEventListener("click", () => {
       setSidebarMode(sidebarMode === "docked" ? "overlay" : "docked");
+    });
+  }
+
+  if (railBtn) {
+    railBtn.addEventListener("click", () => {
+      setSidebarRail(!isSidebarRailActive());
     });
   }
 
@@ -4893,7 +5447,7 @@ function initHoverSidebar() {
   });
 
   sidebar.addEventListener("mouseleave", (e) => {
-    if (sidebarMode !== "overlay") return;
+    if (sidebarMode !== "overlay" || sidebarResizing) return;
     pointerInSidebar = false;
     if (e.clientX <= 14 && e.clientY >= 56) return;
     closeHoverSidebar(false);
@@ -4901,7 +5455,7 @@ function initHoverSidebar() {
 
   // 悬浮模式兜底监听窗口左边界滑入与离开，确保快速划动鼠标也灵敏响应
   document.addEventListener("mousemove", (e) => {
-    if (sidebarMode !== "overlay") return;
+    if (sidebarMode !== "overlay" || sidebarResizing) return;
     const isOpen = shell.classList.contains("sidebar-open");
     if (!isOpen) {
       if (e.clientX <= 14 && e.clientY >= 56) {
@@ -4922,7 +5476,7 @@ function initHoverSidebar() {
   });
 
   document.addEventListener("mouseleave", () => {
-    if (sidebarMode !== "overlay") return;
+    if (sidebarMode !== "overlay" || sidebarResizing) return;
     pointerInSidebar = false;
     closeHoverSidebar(false);
   });
@@ -4945,7 +5499,7 @@ function initHoverSidebar() {
 
   // 悬浮模式下点击主工作区任意非侧栏区域立即收起
   document.addEventListener("pointerdown", (e) => {
-    if (sidebarMode !== "overlay") return;
+    if (sidebarMode !== "overlay" || sidebarResizing) return;
     if (!shell.classList.contains("sidebar-open")) return;
     if (sidebar.contains(e.target) || trigger.contains(e.target)) return;
     pointerInSidebar = false;
