@@ -351,11 +351,11 @@ function renderPrefsPopover() {
 }
 
 function closeMergedPopovers() {
-  ["#prefsPopover", "#defFilterPopover", "#monFilterPopover"].forEach((sel) => {
+  ["#prefsPopover", "#manualPopover", "#defFilterPopover", "#monFilterPopover"].forEach((sel) => {
     const el = $(sel);
     if (el) el.classList.add("hidden");
   });
-  ["#btnPrefs", "#btnDefFilter", "#btnMonFilter"].forEach((sel) => {
+  ["#btnPrefs", "#btnManual", "#btnDefFilter", "#btnMonFilter"].forEach((sel) => {
     const b = $(sel);
     if (b) b.setAttribute("aria-expanded", "false");
   });
@@ -3622,6 +3622,16 @@ function bindEvents() {
     redrawActiveCanvas();
   });
 
+  $("#btnManual").addEventListener("click", (e) => {
+    toggleMergedPopover("#manualPopover", e.currentTarget);
+  });
+
+  $("#manualPopover").addEventListener("click", (e) => {
+    if (e.target.closest("a.manual-pop-item")) {
+      closeMergedPopovers();
+    }
+  });
+
   $("#btnPrefs").addEventListener("click", (e) => {
     toggleMergedPopover("#prefsPopover", e.currentTarget);
   });
@@ -5095,8 +5105,8 @@ function initSidebarFlyout() {
   const flyout = $("#sidebarFlyout");
   if (!sidebar || !flyout) return;
 
-  // 图标轨模式悬停主导航项显示轻量名称浮签
-  $$("#sideNav .mode-tab").forEach((btn) => {
+  // 图标轨模式悬停主导航项与底栏说明书链接显示轻量名称浮签
+  $$("#sideNav .mode-tab, #sideManualLink").forEach((btn) => {
     btn.addEventListener("mouseenter", () => {
       if (!isSidebarRailActive()) return;
       const lbl = btn.querySelector(".nav-label");

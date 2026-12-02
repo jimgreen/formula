@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .engine import FormulaEngine
+from .manual_export import render_manual_pdf, render_standalone_manual_html
 from .parser import VALID_ROLES
 from .scheduler import FormulaScheduler
 
@@ -140,7 +141,7 @@ def create_app(
     @app.middleware("http")
     async def disable_web_asset_cache(request, call_next):
         response = await call_next(request)
-        if request.url.path in ("/", "/dashboard", "/definitions", "/monitor") or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/dashboard", "/definitions", "/monitor", "/manual") or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
@@ -172,6 +173,43 @@ def create_app(
     @app.get("/monitor", include_in_schema=False)
     def monitor_page():
         return _serve_index()
+
+    @app.get("/manual", include_in_schema=False)
+    def manual_page():
+        manual_path = WEB_DIR / "manual.html"
+        if not manual_path.exists():
+            raise HTTPException(status_code=404, detail="软件说明书未找到")
+        return FileResponse(str(manual_path))
+
+    @app.get("/api/manual/download")
+    def api_download_manual(
+        format: str = Query(default="html", pattern="^(html|pdf)$"),
+    ):
+        """导出软件说明书为自包含离线 HTML 或高清 A4 PDF 文件。"""
+        try:
+            if format == "pdf":
+                pdf_bytes = render_manual_pdf()
+                return Response(
+                    content=pdf_bytes,
+                    media_type="application/pdf",
+                    headers={
+                        "Content-Disposition": 'attachment; filename="Formula_Studio_Manual.pdf"',
+                        "Cache-Control": "no-cache",
+                    },
+                )
+            html_bytes = render_standalone_manual_html(for_pdf=False)
+            return Response(
+                content=html_bytes,
+                media_type="text/html; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="Formula_Studio_Manual.html"',
+                    "Cache-Control": "no-cache",
+                },
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     # -------------------- 系统元信息 --------------------
 

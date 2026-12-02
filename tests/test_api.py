@@ -202,3 +202,43 @@ def test_frontend_css_tokens_and_i18n_keys():
         lang_keys = set(re.findall(r'"([a-zA-Z0-9_.-]+)":', body))
         missing = used_keys - lang_keys
         assert not missing, f"语言 {lang} 缺失 i18n 键: {missing}"
+
+
+def test_manual_page_and_downloads(tmp_path: Path):
+    """验证软件说明书在线阅读页、自包含 HTML 下载及 PDF 导出接口。"""
+    import re
+
+    app = _make_app(tmp_path)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 1. 在线阅读页面（校验 12 章关键标题与全部 35 张实机截图）
+            r_page = await client.get("/manual")
+            assert r_page.status_code == 200
+            assert "Formula Studio" in r_page.text
+            assert "项目背景、设计目的与产品特征" in r_page.text
+            assert "项目总结" in r_page.text
+            referenced = re.findall(r'/static/manual_assets/([^"\']+)', r_page.text)
+            assert len(referenced) >= 35, f"预期至少 35 张截图，实际 {len(referenced)}"
+            assets_dir = Path(__file__).resolve().parent.parent / "formula" / "web" / "manual_assets"
+            for name in referenced:
+                assert (assets_dir / name).is_file(), f"缺少说明书截图资源: {name}"
+
+            # 2. 自包含离线 HTML 下载（所有本地截图已内联为 Base64 Data URI）
+            r_html = await client.get("/api/manual/download", params={"format": "html"})
+            assert r_html.status_code == 200
+            assert "attachment" in r_html.headers.get("content-disposition", "")
+            assert "Formula_Studio_Manual.html" in r_html.headers.get("content-disposition", "")
+            assert r_html.text.count("data:image/png;base64,") >= 35
+            assert "/static/manual_assets/" not in r_html.text
+
+            # 3. 高清矢量 PDF 下载（35 图完整渲染）
+            r_pdf = await client.get("/api/manual/download", params={"format": "pdf"})
+            assert r_pdf.status_code == 200
+            assert r_pdf.headers.get("content-type", "").startswith("application/pdf")
+            assert "Formula_Studio_Manual.pdf" in r_pdf.headers.get("content-disposition", "")
+            assert r_pdf.content.startswith(b"%PDF-")
+            assert len(r_pdf.content) > 500_000
+
+    asyncio.run(_run())

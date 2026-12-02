@@ -23,7 +23,7 @@ dev = [
 include = ["formula*"]
 
 [tool.setuptools.package-data]
-formula = ["web/*"]
+formula = ["web/*", "web/manual_assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

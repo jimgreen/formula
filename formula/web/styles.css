@@ -2164,6 +2164,55 @@ body.is-resizing-col .workbench-sidebar {
   flex-shrink: 0;
 }
 
+.side-footer {
+  flex: 0 0 auto;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--sidebar-border);
+}
+
+.side-manual-link {
+  text-decoration: none;
+  min-height: 32px !important;
+  padding: 6px 11px !important;
+}
+
+.workbench-shell.sidebar-docked.sidebar-rail .side-footer {
+  padding-top: 6px;
+}
+
+.manual-popover {
+  width: 214px;
+  gap: 3px;
+  padding: 6px;
+}
+
+.manual-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-btn);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background var(--ease), color var(--ease);
+}
+
+.manual-pop-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.manual-pop-item .ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
 .tree-ops {
   display: none;
   align-items: center;
