@@ -1047,6 +1047,7 @@
             <li><a href="#sec-sidebar">4.2 侧边栏常用操作</a></li>
             <li><a href="#sec-themes">4.3 配色主题与中/英/俄切换</a></li>
             <li><a href="#sec-auth">4.4 角色权限与只读值班锁</a></li>
+            <li><a href="#sec-audit">4.5 操作审计日志与报表导出</a></li>
           </ul>
         </li>
         <li><a href="#sec-dashboard">5. 大屏总览页</a></li>
@@ -1058,6 +1059,7 @@
             <li><a href="#sec-def-binding">6.3 把变量绑到数据库字段</a></li>
             <li><a href="#sec-def-whatif">6.4 校核、试算与 What-If</a></li>
             <li><a href="#sec-def-versions">6.5 版本历史与代码对比回滚</a></li>
+            <li><a href="#sec-def-templates">6.6 常用公式模板库</a></li>
           </ul>
         </li>
         <li>
@@ -1067,7 +1069,7 @@
             <li><a href="#sec-mon-vector">7.2 执行日志与向量逐行对照</a></li>
             <li><a href="#sec-deps">7.3 公式依赖图与冲突排查</a></li>
             <li><a href="#sec-perf">7.4 计算性能排行与慢计算告警</a></li>
-            <li><a href="#sec-events">7.5 事件触发驱动与测点监听</a></li>
+            <li><a href="#sec-events">7.5 事件触发、监听与消息总线</a></li>
           </ul>
         </li>
         <li><a href="#sec-syntax">8. Python 公式写法与向量规则</a></li>
@@ -1132,7 +1134,7 @@
             </div>
             <div class="cover-meta-card">
               <div class="cover-meta-label">内含实机操作图</div>
-              <div class="cover-meta-val">12 章 · 39 幅实机截图</div>
+              <div class="cover-meta-val">12 章 · 42 幅实机截图</div>
             </div>
           </div>
         </div>
@@ -1175,7 +1177,7 @@
             <a class="print-toc-main" href="#sec-shell"><span class="print-toc-num">第 4 章</span>界面布局、侧边栏与外观</a>
             <ul class="print-toc-subs">
               <li><a href="#sec-topbar">4.1 顶栏按钮 · 4.2 侧边栏 · 4.3 配色与多语言</a></li>
-              <li><a href="#sec-auth">4.4 角色权限与只读值班锁</a></li>
+              <li><a href="#sec-auth">4.4 角色权限与值班锁 · 4.5 操作审计导出</a></li>
             </ul>
           </div>
 
@@ -1190,7 +1192,7 @@
             <a class="print-toc-main" href="#sec-definitions"><span class="print-toc-num">第 6 章</span>公式定义工作台</a>
             <ul class="print-toc-subs">
               <li><a href="#sec-def-list">6.1 公式列表 · 6.2 代码编辑 · 6.3 变量绑定</a></li>
-              <li><a href="#sec-def-whatif">6.4 校核与 What-If · 6.5 版本对比与一键回滚</a></li>
+              <li><a href="#sec-def-whatif">6.4 What-If · 6.5 版本回滚 · 6.6 公式模板库</a></li>
             </ul>
           </div>
 
@@ -1198,7 +1200,7 @@
             <a class="print-toc-main" href="#sec-monitor"><span class="print-toc-num">第 7 章</span>实时监视与依赖排查</a>
             <ul class="print-toc-subs">
               <li><a href="#sec-mon-trend">7.1 趋势曲线 · 7.2 日志对照 · 7.3 依赖排查</a></li>
-              <li><a href="#sec-perf">7.4 性能排行与慢告警 · 7.5 事件触发与变位监听</a></li>
+              <li><a href="#sec-perf">7.4 性能排行 · 7.5 事件触发与消息总线直连</a></li>
             </ul>
           </div>
 
@@ -1225,7 +1227,7 @@
           <div class="print-toc-group">
             <a class="print-toc-main" href="#sec-schema-api"><span class="print-toc-num">第 10 章</span>数据表结构与接口速查</a>
             <ul class="print-toc-subs">
-              <li><a href="#sec-schema-api">10.1 formula.db 五张核心表 · 10.2 REST API 清单</a></li>
+              <li><a href="#sec-schema-api">10.1 formula.db 十张核心表 · 10.2 REST API 清单</a></li>
             </ul>
           </div>
 
@@ -1338,7 +1340,7 @@
             <text x="112" y="155" text-anchor="middle" font-size="10.5" fill="#475569">汇总指标 / 状态估计库</text>
             <rect x="28" y="176" width="168" height="62" rx="6" fill="#FEF3C7" stroke="#F59E0B"/>
             <text x="112" y="196" text-anchor="middle" font-size="12" font-weight="700" fill="#92400E">formula.db (WAL)</text>
-            <text x="112" y="213" text-anchor="middle" font-size="10" fill="#78350F">公式定义 / 绑定 / 运行态 / 历史</text>
+            <text x="112" y="213" text-anchor="middle" font-size="10" fill="#78350F">定义 / 版本 / 模板 / 审计 / 历史</text>
             <text x="112" y="228" text-anchor="middle" font-size="10" fill="#78350F">rtdb_schema_* 中文元数据</text>
 
             <!-- 中：核心引擎层 -->
@@ -1351,8 +1353,8 @@
             <text x="502" y="85" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0F172A">parser.py</text>
             <text x="502" y="103" text-anchor="middle" font-size="10" fill="#475569">语法校核 / exec() 执行</text>
             <rect x="286" y="130" width="136" height="54" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
-            <text x="354" y="151" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0F172A">scheduler.py</text>
-            <text x="354" y="169" text-anchor="middle" font-size="10" fill="#475569">后台按周期定时调度</text>
+            <text x="354" y="151" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0F172A">scheduler / bus</text>
+            <text x="354" y="169" text-anchor="middle" font-size="10" fill="#475569">周期调度 / 变位 / 消息总线</text>
             <rect x="434" y="130" width="136" height="54" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
             <text x="502" y="151" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0F172A">engine.py</text>
             <text x="502" y="169" text-anchor="middle" font-size="10" fill="#475569">按优先级执行 / 依赖检查</text>
@@ -1401,6 +1403,9 @@
         <p>本机装好 <strong>Python 3.10 及以上版本</strong>，在项目根目录执行下面任意一条命令即可安装完成（不跑单元测试的话第一条就够）：</p>
 <pre><code># 仅安装运行所需依赖（fastapi / uvicorn / pydantic）
 pip install -e .
+
+# 按需安装消息总线直连驱动（MQTT / Redis / Kafka）
+pip install -e ".[bus]"
 
 # 如果需要运行 pytest 自动化测试，再把 dev 依赖装上
 pip install -e ".[dev]"</code></pre>
@@ -1469,11 +1474,13 @@ python -m formula `
             <tbody>
               <tr><td>左上角</td><td><strong>Logo 与数据库路径</strong></td><td>显示当前连着的 <code>formula.db</code>，鼠标放上去能看到完整的公式库路径和工作根目录。</td></tr>
               <tr><td>正中间</td><td><strong>页面主标题</strong></td><td>屏幕较窄或者切到较长的英文/俄文时会自动收窄或隐藏，避免挤到右边按钮。</td></tr>
-              <tr><td rowspan="6">右上角</td><td><strong>调度启停开关</strong></td><td>黄点表示「调度已停止」，绿点表示「调度运行中」，点一下就能开关后台定时计算线程。</td></tr>
+              <tr><td rowspan="8">右上角</td><td><strong>调度启停开关</strong></td><td>黄点表示「调度已停止」，绿点表示「调度运行中」，点一下就能开关后台定时计算线程。</td></tr>
               <tr><td><strong>依赖拓扑按钮</strong></td><td>打开全站公式读写依赖图；如果检测到写冲突、优先级倒挂或循环依赖，按钮上会冒出红色数字提醒。</td></tr>
               <tr><td><strong>全量计算按钮</strong></td><td>按优先级把当前所有已启用公式从头到尾算一遍并写回，算完在右下角弹出成功/失败条数。</td></tr>
               <tr><td><strong>时钟</strong></td><td>显示当前本地时间（<code>HH:MM:SS</code>）。</td></tr>
-              <tr><td><strong>说明书图标（书本）</strong></td><td>点开菜单后，可以直接在线打开本说明书、下载离线 HTML 或下载 PDF。</td></tr>
+              <tr><td><strong>性能仪表 / 事件脉冲 / 审计文档图标</strong></td><td>依次打开「计算性能排行与慢告警」「事件触发、变位监听与消息总线直连」「操作审计日志与 CSV/JSON 报表导出」。</td></tr>
+              <tr><td><strong>角色权限按钮（工程师 / 只读值班）</strong></td><td>显示当前操作权限，支持一键切为只读值班锁防止误改误删，或输入工程师密码解锁与改密。</td></tr>
+              <tr><td><strong>说明书图标（书本）</strong></td><td>点开菜单后，可以直接在线打开本说明书、下载离线 HTML 或下载 A4 PDF。</td></tr>
               <tr><td><strong>全屏 / 调色板图标</strong></td><td>一个切浏览器全屏，一个切界面语言（中/英/俄）和 16 套明暗配色。</td></tr>
             </tbody>
           </table>
@@ -1524,6 +1531,16 @@ python -m formula `
           <img src="/static/manual_assets/16_auth_role_lock.png" alt="只读值班锁与工程师登录解锁弹窗" />
           <figcaption><span class="fig-tag">图 13</span>切换为「只读值班」锁定态并打开解锁弹窗，顶栏角色变琥珀锁且所有写操作自动禁用。</figcaption>
         </figure>
+
+        <h3 id="sec-audit">4.5 操作审计日志与报表导出</h3>
+        <p>
+          为了满足现场运行交接班和合规追责要求，系统会把登录成功/失败、切换只读值班锁、改密、公式增删改与批量启停、版本回滚、模板套用/删除、慢阈值调整、调度与消息总线启停等关键动作自动写入 <code>sys_audit_log</code>（默认循环保留最近 10000 条）。点顶栏右上角的<strong>审计文档图标</strong>可打开审计流水弹窗：支持按起止时间、动作类型、操作人和关键词联合筛选，并可一键导出 <strong>CSV 报表</strong>（自动带 UTF-8 BOM，Excel 双击打开不乱码）或结构化 <strong>JSON</strong> 留档。
+        </p>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/18_audit_logs_modal.png" alt="操作审计日志筛选与报表导出弹窗" />
+          <figcaption><span class="fig-tag">图 18</span>操作审计日志弹窗：支持按起止时间、动作、操作人筛选历史变更并一键导出 CSV / JSON 报表。</figcaption>
+        </figure>
       </section>
 
       <!-- ==================== 第 5 章：大屏总览页 ==================== -->
@@ -1573,7 +1590,7 @@ python -m formula `
         <h3 id="sec-def-list">6.1 公式列表与行内编辑</h3>
         <ul>
           <li><strong>左上筛选与搜索</strong>：漏斗图标点开可按「目标应用」和「启停状态」组合筛选（有筛选条件时图标上会出现数字角标）；旁边搜索框同时搜英文标识、公式名称、代码内容和目标应用。</li>
-          <li><strong>右上操作按钮</strong>：依次是 <strong>新建公式</strong>、<strong>复制选中公式</strong>、<strong>批量启用</strong>、<strong>批量禁用</strong>、<strong>删除公式</strong>（高危操作，必须弹窗二次确认）、<strong>导出 JSON 备份</strong>、<strong>导入 JSON 还原</strong>。</li>
+          <li><strong>右上操作按钮</strong>：依次是 <strong>新建公式</strong>、<strong>模板库</strong>（一键套用 8 套内置模板或站内自定义模板）、<strong>复制选中公式</strong>、<strong>批量启用</strong>、<strong>批量禁用</strong>、<strong>删除公式</strong>（高危操作，必须弹窗二次确认）、<strong>导出 JSON 备份</strong>、<strong>导入 JSON 还原</strong>。</li>
           <li><strong>表内直接改</strong>：英文标识、名称、目标应用、分类、触发方式（周期 / 手动 / 触发）、周期秒数、优先级和启用勾选框，全都可以在表格格子里直接点开改，改完回车或点别处自动保存，不需要弹窗。</li>
           <li><strong>点击表头排序</strong>：<code>ID</code>、<code>英文标识</code>、<code>公式名称</code>、<code>周期 (s)</code>、<code>优先级</code>、<code>状态</code> 都能点列头切换升序/降序。</li>
         </ul>
@@ -1585,6 +1602,8 @@ python -m formula `
           <li><strong>校核（盾牌图标）</strong>：不实际算，只检查 Python 语法有没有错、变量名合不合法、绑定的库/表/列在磁盘上到底存不存在。</li>
           <li><strong>试算（播放图标）</strong>：真实读一次数据库并跑一遍代码，把每个变量执行前后的值填到右边表格的「当前 / 试算」列里给你看，<strong>绝对不会修改目标数据库</strong>。</li>
           <li><strong>What-If 模拟（滑块图标）</strong>：弹窗让你手填几个假设的输入值测边界情况，同样只算不写库。</li>
+          <li><strong>版本历史（时钟图标）</strong>：打开当前公式的历史快照列表、红绿逐行代码 Diff 与一键回滚窗口。</li>
+          <li><strong>存为自定义模板（书签图标）</strong>：将当前公式代码与变量结构剥离业务库路径后沉淀进模板库，供后续跨库套用。</li>
           <li><strong>驱动写回（闪电图标）</strong>：立刻把当前这条公式真实算一遍并写回数据库。</li>
           <li><strong>保存按钮</strong>：把代码和变量绑定存进 <code>formula.db</code>。如果改了东西忘了点保存就切别的公式，页面会弹提醒防止白写。</li>
         </ul>
@@ -1633,6 +1652,20 @@ python -m formula `
         <figure class="doc-figure">
           <img src="/static/manual_assets/13_versions_diff_modal.png" alt="公式版本历史与红绿逐行代码对比弹窗" />
           <figcaption><span class="fig-tag">图 14</span>版本历史与代码对比弹窗：左侧浏览历史快照，右侧红绿逐行比对代码及优先级变更，支持一键安全回滚。</figcaption>
+        </figure>
+
+        <h3 id="sec-def-templates">6.6 常用公式模板库与存为自定义模板</h3>
+        <p>
+          站里算视在功率、功率因数、母线电压标幺值、一阶低通滤波、周期电量累加、机组效率、越限告警和双表偏差这些高频公式时，没必要每次从空白重新敲代码。点击公式定义页工具栏里的<strong>「模板库」</strong>按钮，即可浏览内置的 <strong>8 套</strong>标准电力/工业模板和站内沉淀的自定义模板：
+        </p>
+        <ul>
+          <li><strong>两种套用方式</strong>：右侧预览好 Python 代码与推荐变量表后，点<strong>「套用并新建公式」</strong>会直接生成一条新公式（出于安全默认先置禁用，绑完业务库后再勾选启用）；点<strong>「填入当前草稿」</strong>则会把代码与变量清单直接填进当前正在编辑的公式里。</li>
+          <li><strong>沉淀自己的模板</strong>：调试好一条顺手的公式后，点编辑器顶栏的<strong>书签图标（存为自定义模板）</strong>，系统会自动剥离具体的业务库路径与主键，只保留可复用的代码与变量结构存进模板库，方便跨厂站复用；自定义模板支持随时删除，官方内置模板受保护不可删。</li>
+        </ul>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/17_templates_modal.png" alt="常用公式模板库弹窗" />
+          <figcaption><span class="fig-tag">图 17</span>常用公式模板库弹窗：内置 8 套高频场景模板与站内自定义模板，右侧预览代码和变量清单，支持一键填入或新建公式。</figcaption>
         </figure>
       </section>
 
@@ -1700,14 +1733,24 @@ python -m formula `
           <figcaption><span class="fig-tag">图 15</span>计算性能排行弹窗：阈值设为 <code>10 ms</code> 后立刻揪出 P95 为 <code>22.72 ms</code> 的慢计算公式并支持一键跳去优化。</figcaption>
         </figure>
 
-        <h3 id="sec-events">7.5 事件触发驱动与 SQLite 测点变位监听</h3>
+        <h3 id="sec-events">7.5 事件触发驱动、测点变位监听与消息总线直连</h3>
         <p>
-          除了按固定秒数定时跑（周期模式），把公式的触发方式改成<strong>「触发」（<code>update_type=2</code>）</strong>即可接入事件驱动，支持两条通道：一是后台调度器自带的<strong>SQLite 变位监听</strong>，自动监控触发模式公式所读的源库文件与测点快照（文件没变时零 SQL 开销），一旦指定测点数值变位立刻驱动关联公式及受波及的下游级联公式算完写回；二是外部系统直接调 <code>POST /api/events/trigger</code> 主动推送测点变位消息。点顶栏脉冲图标（或大屏事件监听微标）可打开弹窗，随时开关自动监听、选测点或公式手动演练触发，并切换查看「触发流水」与「监听测点」。
+          除了按固定秒数定时跑（周期模式），把公式的触发方式改成<strong>「触发」（<code>update_type=2</code>）</strong>即可接入事件驱动，当前提供三条互补通道：
         </p>
+        <ul>
+          <li><strong>SQLite 测点变位自动监听</strong>：后台调度器自动监控触发模式公式所读源库文件与测点快照（文件未改时零 SQL 开销），一旦指定测点变位立刻驱动关联及下游级联公式算完写回。</li>
+          <li><strong>HTTP 事件触发接口</strong>：外部采集或前置程序直接调 <code>POST /api/events/trigger</code> 推送变位点列表或公式编码，秒级触发整条计算链。</li>
+          <li><strong>消息总线直连（MQTT / Redis PubSub / Kafka）</strong>：在事件弹窗切换到第 3 个页签<strong>「消息总线直连」</strong>，可按需选择协议、填写 Broker 地址与订阅主题并保存配置（驱动为可选安装，执行 <code>pip install paho-mqtt</code> / <code>redis</code> / <code>kafka-python</code> 后即可一键启动长连接消费；无 Broker 时也可用底部「模拟消息注入联调」直接发一条 JSON 验证上下游级联）。</li>
+        </ul>
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/15_events_trigger_modal.png" alt="事件触发驱动与测点变位监听弹窗" />
           <figcaption><span class="fig-tag">图 16</span>事件触发驱动弹窗：展示自动监听状态、手动演练触发栏，以及「库变位」与「外部事件」级联命中流水。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/19_message_bus_tab.png" alt="消息总线直连配置与模拟注入联调页签" />
+          <figcaption><span class="fig-tag">图 19</span>消息总线直连页签：支持 MQTT / Redis PubSub / Kafka 切换配置、驱动就绪探测、消费统计及离线 JSON 模拟注入联调。</figcaption>
         </figure>
       </section>
 
@@ -2174,7 +2217,7 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
         <h2><span class="sec-num">10</span>数据表结构与接口速查</h2>
 
         <h3>10.1 <code>formula.db</code> 里的核心数据表</h3>
-        <p><code>formula.db</code> 启动时自动开启 SQLite WAL 模式，建好下面 8 张核心表（同时自动维护 <code>rtdb_schema_*</code> 中文表/列说明）：</p>
+        <p><code>formula.db</code> 启动时自动开启 SQLite WAL 模式，建好下面 10 张核心表（同时自动维护 <code>rtdb_schema_*</code> 中文表/列说明）：</p>
         <div class="table-scroll">
           <table class="doc-table">
             <thead><tr><th>表名</th><th>主键</th><th>存什么内容</th></tr></thead>
@@ -2217,7 +2260,17 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
               <tr>
                 <td><code>sys_formula_settings</code></td>
                 <td><code>setting_key</code></td>
-                <td>系统配置表：持久化慢计算告警阈值（<code>slow_threshold_ms</code>）与会话签名密钥等全局配置。</td>
+                <td>系统配置表：持久化慢计算告警阈值（<code>slow_threshold_ms</code>）、消息总线配置（<code>message_bus_config</code>）与会话签名密钥等全局配置。</td>
+              </tr>
+              <tr>
+                <td><code>sys_formula_template</code></td>
+                <td><code>template_id</code></td>
+                <td>公式模板库表：预置 8 套高频电力/工业内置模板，并支持保存与管理站内自定义模板（自动剥离业务库路径）。</td>
+              </tr>
+              <tr>
+                <td><code>sys_audit_log</code></td>
+                <td><code>audit_id</code></td>
+                <td>完整操作审计表：按时间顺序记录操作人、角色、动作、目标对象、成败状态、来源 IP 与 JSON 详情（默认保留最近 10000 条）。</td>
               </tr>
             </tbody>
           </table>
@@ -2233,6 +2286,9 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
               <tr><td>版本回滚</td><td><code>GET /api/formulas/{id}/versions</code> · <code>GET /api/formulas/{id}/versions/diff</code> · <code>POST /api/formulas/{id}/versions/{vid}/rollback</code></td><td>查看历史版本快照、红绿逐行代码与绑定差异对比、一键回退到任意历史版本。</td></tr>
               <tr><td>角色权限</td><td><code>GET /api/auth/me</code> · <code>POST /api/auth/login</code> · <code>POST /api/auth/lock-viewer</code> · <code>POST /api/auth/change-password</code></td><td>查询当前角色、工程师登录解锁、一键值班只读锁定、修改密码。</td></tr>
               <tr><td>事件触发</td><td><code>POST /api/events/trigger</code> · <code>GET /api/events/recent</code> · <code>POST /api/events/watch/start|stop</code></td><td>接收外部测点变位消息级联触发公式、查看触发流水与监听测点、开关 SQLite 变位监听。</td></tr>
+              <tr><td>消息总线</td><td><code>GET /api/events/bus/status</code> · <code>PUT /api/events/bus/config</code> · <code>POST /api/events/bus/start|stop|simulate</code></td><td>查询 MQTT/Redis/Kafka 驱动与运行态、保存配置、启停直连消费线程及离线模拟 JSON 消息触发。</td></tr>
+              <tr><td>公式模板</td><td><code>GET/POST /api/templates</code> · <code>DELETE /api/templates/{id}</code> · <code>POST /api/templates/{id}/apply</code></td><td>浏览内置/自定义公式模板、将当前公式存为模板、删除自定义模板或一键套用新建公式。</td></tr>
+              <tr><td>操作审计</td><td><code>GET /api/audit/logs</code> · <code>GET /api/audit/export?format=csv|json</code></td><td>按时间、动作、操作人筛选操作审计流水，并导出 Excel 友好 CSV（UTF-8 BOM）或 JSON 报表。</td></tr>
               <tr><td>性能统计</td><td><code>GET /api/performance</code> · <code>PUT /api/settings/performance</code></td><td>按 P95/最大/均值/慢次数查看慢计算排行榜；设置并持久化慢计算告警阈值。</td></tr>
               <tr><td>备份还原</td><td><code>GET /api/export</code> · <code>POST /api/import</code></td><td>导出全部配置 JSON 包；按 <code>overwrite</code> 选项导入还原。</td></tr>
               <tr><td>校核与计算</td><td><code>POST /api/formulas/validate</code> · <code>POST /api/formulas/preview</code> · <code>POST /api/formulas/{id}/calc</code> · <code>POST /api/calc/all</code></td><td>静态校核、只读试算 / What-If 覆写、单条驱动写回、全量按优先级计算。</td></tr>
@@ -2266,7 +2322,7 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
 
         <div class="callout">
           <strong>Q4：下载的 HTML 版说明书和 PDF 版有什么区别？</strong><br />
-          A：<strong>HTML 离线版</strong>（<code>Formula_Studio_Manual.html</code>）把样式和全部 35 张截图都打进了一个文件里，发给同事或者拷贝到没网的电脑上双击就能看，还能切换暗色阅读和站内搜索；<strong>PDF 版</strong>（<code>Formula_Studio_Manual.pdf</code>）按 A4 纸排好了版，适合打印装订或走文档归档。如果服务器没装 Chrome/Edge 导致 PDF 导出报错，可以配环境变量 <code>FORMULA_PDF_BROWSER</code> 指一下浏览器路径，或者直接打开 HTML 版按打印存成 PDF。
+          A：<strong>HTML 离线版</strong>（<code>Formula_Studio_Manual.html</code>）把样式和全部 42 幅实机截图都打进了一个文件里，发给同事或者拷贝到没网的电脑上双击就能看，还能切换暗色阅读和站内搜索；<strong>PDF 版</strong>（<code>Formula_Studio_Manual.pdf</code>）按标准 A4 纸排好了独立封面、纸面目录和页眉页码，适合打印装订或走文档归档。如果服务器没装 Chrome/Edge 导致 PDF 导出报错，可以配环境变量 <code>FORMULA_PDF_BROWSER</code> 指一下浏览器路径，或者直接打开 HTML 版按打印存成 PDF。
         </div>
       </section>
 
@@ -2279,11 +2335,11 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
           从最初对照老平台公式模块拆需求，到现在跑通完整的 Web 工作台、Python 引擎、命令行守护和说明书导出，Formula Studio 已经把“多级 SQLite 实时库做二次计算”这条路完整打通了：
         </p>
         <ul>
-          <li><strong>配置门槛降下来了</strong>：不用背表路径、不用记冷门公式语法，点鼠标选单元格、写标准 Python，一条公式就能覆盖整张表。</li>
+          <li><strong>配置门槛降下来了</strong>：不用背表路径、不用记冷门公式语法，既可以从内置 8 套常用公式模板库一键起手，也能点鼠标选单元格、写标准 Python，一条公式覆盖整张表，还可以把常用逻辑存成自定义模板反复套用。</li>
           <li><strong>上线心里有底了</strong>：写完先校核、再只读试算、拿 What-If 测一遍极端工况；每次保存自动留存版本快照，改坏随时能逐行对比代码并一键回退。</li>
           <li><strong>出了错能顺着查</strong>：实时监视曲线、逐行向量对比、读写依赖拓扑图、报错行号定位与 P95 慢计算排行串成了一条线，公式一多也能快速揪出异常与性能瓶颈。</li>
-          <li><strong>值班与自动化都照顾到了</strong>：支持「只读值班锁」与「工程师登录」两级角色防护防误操作；同时支持周期调度、外部事件 API 触发与 SQLite 测点变位自动监听。</li>
-          <li><strong>部署足够轻量</strong>：不依赖外网、不依赖额外中间件，装好 Python 就能在单机或隔离局域网里跑起来，Web、CLI、SDK 按需选用。</li>
+          <li><strong>值班合规与实时联动都到位了</strong>：内置「只读值班锁」与「工程师登录」两级角色防护，所有关键变更统一入库审计并可按时间导出 CSV/JSON 报表；计算触发同时覆盖周期调度、SQLite 变位监听、HTTP 事件接口以及 MQTT / Redis / Kafka 消息总线直连。</li>
+          <li><strong>部署足够轻量</strong>：核心功能不依赖外网和额外中间件，装好 Python 就能在单机或隔离局域网里跑起来，Web、CLI、SDK 按需选用。</li>
         </ul>
 
         <h3>12.2 适用范围与使用注意事项</h3>
@@ -2296,11 +2352,11 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
         </ul>
 
         <h3>12.3 后续可以继续补强的方向</h3>
-        <p>随着后面现场接入的公式越来越多，下面几件事值得按实际需求逐步加上：</p>
+        <p>目前单机/厂站侧的日常配置、监视、审计和消息联动都已齐备，后续如果向多厂站规模化推广，还可以按需延伸下面几项能力：</p>
         <ul>
-          <li><strong>常用公式模板库</strong>：把视在功率、功率因数、母线标幺值、低通滤波、电量累加等高频场景沉淀为可一键套用的模板。</li>
-          <li><strong>完整操作审计导出</strong>：把登录切换、公式增删改、版本回滚、批量启停等关键动作统一记录并支持按时间导出审计报表。</li>
-          <li><strong>消息总线直连</strong>：在现有 HTTP 事件触发和 SQLite 文件变位监听之外，按需对接 MQTT / Redis / Kafka 等实时消息通道。</li>
+          <li><strong>多机主备与配置同步</strong>：面向双机热备值班环境，支持主备节点间公式定义与启停状态自动同步、防双写冲突。</li>
+          <li><strong>外部告警推送对接</strong>：将公式异常、写冲突或持续慢计算告警按规则推送到企业微信、钉钉、邮件或 Webhook。</li>
+          <li><strong>自定义函数插件目录</strong>：允许团队把厂站专用电气算法封装成独立 <code>.py</code> 模块放入插件目录，所有公式无需重复复制即可直接调用。</li>
         </ul>
       </section>
       </div><!-- /.a4-body-sheet -->

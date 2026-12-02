@@ -1,4 +1,4 @@
-"""FastAPI Web 服务与 REST API 定义（含版本回滚、角色鉴权、事件触发与性能统计）。"""
+"""FastAPI Web 服务与 REST API 定义（含版本回滚、角色鉴权、事件触发、性能统计、模板库、操作审计与消息总线）。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from .auth import AUTH_COOKIE_NAME, SESSION_TTL_SECONDS, AuthManager
 from .engine import FormulaEngine
 from .manual_export import render_manual_pdf, render_standalone_manual_html
+from .message_bus import MessageBusManager
 from .parser import VALID_ROLES
 from .scheduler import FormulaScheduler
 
@@ -143,6 +144,47 @@ class PerformanceSettingsRequest(BaseModel):
     slow_threshold_ms: float = Field(ge=0.5, le=60000.0)
 
 
+class TemplateCreateRequest(BaseModel):
+    name: str
+    category: str = "自定义模板"
+    target_app: str = "scada"
+    update_type: int = 1
+    update_time: int = 5
+    compute_order: int = 50
+    sync_qual_time: bool = True
+    formula_string: str
+    description: str = ""
+    operands: list[OperandPayload] = Field(default_factory=list)
+
+
+class TemplateApplyRequest(BaseModel):
+    code: str | None = None
+    name: str | None = None
+    target_app: str | None = None
+    formula_type: int | None = None
+    enabled: bool = False
+
+
+class MessageBusConfigRequest(BaseModel):
+    protocol: str | None = None
+    auto_start: bool | None = None
+    cascade: bool | None = None
+    write_back: bool | None = None
+    mqtt: dict[str, Any] | None = None
+    redis: dict[str, Any] | None = None
+    kafka: dict[str, Any] | None = None
+
+
+class MessageBusStartRequest(BaseModel):
+    protocol: str | None = None
+
+
+class MessageBusSimulateRequest(BaseModel):
+    payload: dict[str, Any] | str
+    protocol: str | None = None
+    write_back: bool | None = None
+
+
 def create_app(
     *,
     formula_db: str | Path | None = None,
@@ -154,6 +196,7 @@ def create_app(
     """构造 FastAPI 应用实例，便于生产部署与 pytest 集成测试复用。"""
     engine = FormulaEngine(formula_db=formula_db, workspace_root=workspace_root)
     scheduler = FormulaScheduler(engine, tick_seconds=scheduler_tick)
+    bus = MessageBusManager(engine)
     effective_auth_mode = (
         auth_mode if auth_mode is not None else os.environ.get("FORMULA_AUTH_MODE", "optional")
     )
@@ -163,9 +206,15 @@ def create_app(
     async def lifespan(_app: FastAPI):
         if enable_scheduler:
             scheduler.start()
+        if bus.get_config().get("auto_start"):
+            try:
+                bus.start()
+            except Exception:
+                pass
         try:
             yield
         finally:
+            bus.stop()
             scheduler.stop()
 
     app = FastAPI(
@@ -177,6 +226,7 @@ def create_app(
     app.state.engine = engine
     app.state.scheduler = scheduler
     app.state.auth = auth
+    app.state.bus = bus
 
     def _extract_token(request: Request) -> str | None:
         header = request.headers.get("authorization", "")
@@ -197,6 +247,37 @@ def create_app(
                 detail="当前为只读值班权限，需要工程师账号登录后才能执行编辑、驱动或配置变更操作",
             )
         return session
+
+    def _audit(
+        request: Request,
+        session: dict[str, Any] | None,
+        action: str,
+        *,
+        target_type: str = "",
+        target_id: str | int = "",
+        target_name: str = "",
+        detail: dict[str, Any] | None = None,
+        status: str = "ok",
+        actor_override: str | None = None,
+        role_override: str | None = None,
+    ) -> None:
+        """统一记录关键业务与权限操作审计日志。"""
+        sess = session if session is not None else _get_session(request)
+        client_ip = request.client.host if request.client else ""
+        try:
+            engine.store.record_audit(
+                actor=actor_override or sess.get("username") or "unknown",
+                role=role_override or sess.get("role") or "viewer",
+                action=action,
+                target_type=target_type,
+                target_id=target_id,
+                target_name=target_name,
+                detail=detail,
+                status=status,
+                client_ip=client_ip,
+            )
+        except Exception:
+            pass
 
     @app.middleware("http")
     async def disable_web_asset_cache(request, call_next):
@@ -281,14 +362,33 @@ def create_app(
         return _get_session(request)
 
     @app.post("/api/auth/login")
-    def api_auth_login(req: LoginRequest):
+    def api_auth_login(req: LoginRequest, request: Request):
         user = auth.authenticate(req.username, req.password)
         if user is None:
+            _audit(
+                request,
+                None,
+                "auth.login",
+                target_type="user",
+                target_name=req.username,
+                detail={"reason": "invalid_credentials"},
+                status="failed",
+                actor_override=req.username or "unknown",
+                role_override="viewer",
+            )
             raise HTTPException(status_code=401, detail="用户名或密码错误")
         token = auth.issue_token(
             username=user["username"], role=user["role"], display_name=user["display_name"]
         )
         session = auth.resolve_session(token)
+        _audit(
+            request,
+            session,
+            "auth.login",
+            target_type="user",
+            target_name=user["username"],
+            detail={"role": user["role"], "display_name": user["display_name"]},
+        )
         resp = JSONResponse(content={**session, "token": token})
         resp.set_cookie(
             key=AUTH_COOKIE_NAME,
@@ -300,10 +400,19 @@ def create_app(
         return resp
 
     @app.post("/api/auth/lock-viewer")
-    def api_auth_lock_viewer():
+    def api_auth_lock_viewer(request: Request):
         """一键进入只读值班锁定状态，防止值班机误改或误删。"""
+        prev = _get_session(request)
         token = auth.issue_token(username="viewer", role="viewer", display_name="只读值班员")
         session = auth.resolve_session(token)
+        _audit(
+            request,
+            prev,
+            "auth.lock_viewer",
+            target_type="session",
+            target_name="viewer",
+            detail={"from_role": prev.get("role")},
+        )
         resp = JSONResponse(content={**session, "token": token})
         resp.set_cookie(
             key=AUTH_COOKIE_NAME,
@@ -315,7 +424,9 @@ def create_app(
         return resp
 
     @app.post("/api/auth/logout")
-    def api_auth_logout():
+    def api_auth_logout(request: Request):
+        prev = _get_session(request)
+        _audit(request, prev, "auth.logout", target_type="session", target_name=prev.get("username", ""))
         session = auth.resolve_session(None)
         resp = JSONResponse(content=session)
         resp.delete_cookie(key=AUTH_COOKIE_NAME)
@@ -324,11 +435,19 @@ def create_app(
     @app.post("/api/auth/change-password")
     def api_auth_change_password(
         req: ChangePasswordRequest,
+        request: Request,
         session: dict[str, Any] = Depends(_require_engineer),
     ):
         target_user = (req.username or session["username"] or "engineer").strip()
         try:
             auth.change_password(target_user, req.old_password, req.new_password)
+            _audit(
+                request,
+                session,
+                "auth.change_password",
+                target_type="user",
+                target_name=target_user,
+            )
             return {"updated": True, "username": target_user}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -345,6 +464,7 @@ def create_app(
             "scheduler": scheduler.status(),
             "auth": _get_session(request),
             "slow_threshold_ms": engine.get_slow_threshold_ms(),
+            "message_bus": bus.status(),
         }
 
     # -------------------- 分类 CRUD --------------------
@@ -356,10 +476,20 @@ def create_app(
     @app.post("/api/types")
     def api_create_type(
         req: TypeCreateRequest,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
-            return engine.create_type(req.name, sort_order=req.sort_order, remark=req.remark)
+            created = engine.create_type(req.name, sort_order=req.sort_order, remark=req.remark)
+            _audit(
+                request,
+                session,
+                "type.create",
+                target_type="formula_type",
+                target_id=created["type_id"],
+                target_name=created["name"],
+            )
+            return created
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -367,12 +497,22 @@ def create_app(
     def api_update_type(
         type_id: int,
         req: TypeUpdateRequest,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
-            return engine.update_type(
+            updated = engine.update_type(
                 type_id, name=req.name, sort_order=req.sort_order, remark=req.remark
             )
+            _audit(
+                request,
+                session,
+                "type.update",
+                target_type="formula_type",
+                target_id=type_id,
+                target_name=updated["name"],
+            )
+            return updated
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -381,10 +521,18 @@ def create_app(
     @app.delete("/api/types/{type_id}")
     def api_delete_type(
         type_id: int,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
             engine.delete_type(type_id)
+            _audit(
+                request,
+                session,
+                "type.delete",
+                target_type="formula_type",
+                target_id=type_id,
+            )
             return {"deleted": True, "type_id": type_id}
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -394,9 +542,18 @@ def create_app(
     @app.post("/api/types/{type_id}/clear")
     def api_clear_type(
         type_id: int,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         removed = engine.clear_type_formulas(type_id)
+        _audit(
+            request,
+            session,
+            "type.clear",
+            target_type="formula_type",
+            target_id=type_id,
+            detail={"cleared": removed},
+        )
         return {"cleared": removed, "type_id": type_id}
 
     # -------------------- 公式定义 CRUD --------------------
@@ -426,12 +583,23 @@ def create_app(
     @app.post("/api/formulas")
     def api_create_formula(
         req: FormulaPayload,
+        request: Request,
         session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
             data = req.model_dump(exclude_none=True)
             data["_author"] = session["username"]
-            return engine.create_formula(data)
+            created = engine.create_formula(data)
+            _audit(
+                request,
+                session,
+                "formula.create",
+                target_type="formula",
+                target_id=created["id"],
+                target_name=f"{created['code']} ({created['name']})",
+                detail={"target_app": created["target_app"], "enabled": created["enabled"]},
+            )
+            return created
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -439,12 +607,23 @@ def create_app(
     def api_update_formula(
         formula_id: int,
         req: FormulaPayload,
+        request: Request,
         session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
             data = req.model_dump(exclude_none=True)
             data["_author"] = session["username"]
-            return engine.update_formula(formula_id, data)
+            updated = engine.update_formula(formula_id, data)
+            _audit(
+                request,
+                session,
+                "formula.update",
+                target_type="formula",
+                target_id=formula_id,
+                target_name=f"{updated['code']} ({updated['name']})",
+                detail={"enabled": updated["enabled"], "update_type": updated["update_type"]},
+            )
+            return updated
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -453,20 +632,43 @@ def create_app(
     @app.post("/api/formulas/{formula_id}/copy")
     def api_copy_formula(
         formula_id: int,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
-            return engine.copy_formula(formula_id)
+            copied = engine.copy_formula(formula_id)
+            _audit(
+                request,
+                session,
+                "formula.copy",
+                target_type="formula",
+                target_id=copied["id"],
+                target_name=f"{copied['code']} ({copied['name']})",
+                detail={"source_id": formula_id},
+            )
+            return copied
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.delete("/api/formulas/{formula_id}")
     def api_delete_formula(
         formula_id: int,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
+            existing = engine.get_formula(formula_id)
             engine.delete_formula(formula_id)
+            _audit(
+                request,
+                session,
+                "formula.delete",
+                target_type="formula",
+                target_id=formula_id,
+                target_name=(
+                    f"{existing['code']} ({existing['name']})" if existing else str(formula_id)
+                ),
+            )
             return {"deleted": True, "formula_id": formula_id}
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -474,9 +676,18 @@ def create_app(
     @app.post("/api/formulas/batch-enable")
     def api_batch_enable(
         req: BatchEnableRequest,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         changed = engine.store.batch_set_enabled(req.ids, req.enabled)
+        _audit(
+            request,
+            session,
+            "formula.batch_enable",
+            target_type="formula",
+            target_name=f"{len(req.ids)} 项",
+            detail={"ids": req.ids[:50], "enabled": req.enabled, "updated": changed},
+        )
         return {"updated": changed}
 
     @app.get("/api/export")
@@ -486,10 +697,19 @@ def create_app(
     @app.post("/api/import")
     def api_import(
         req: ImportBundleRequest,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
-            return engine.store.import_bundle(req.bundle, overwrite=req.overwrite)
+            res = engine.store.import_bundle(req.bundle, overwrite=req.overwrite)
+            _audit(
+                request,
+                session,
+                "bundle.import",
+                target_type="bundle",
+                detail={**res, "overwrite": req.overwrite},
+            )
+            return res
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -524,12 +744,23 @@ def create_app(
     def api_formula_version_rollback(
         formula_id: int,
         version_id: int,
+        request: Request,
         session: dict[str, Any] = Depends(_require_engineer),
     ):
         try:
-            return engine.rollback_formula_version(
+            restored = engine.rollback_formula_version(
                 formula_id, version_id, author=session["username"]
             )
+            _audit(
+                request,
+                session,
+                "formula.rollback",
+                target_type="formula",
+                target_id=formula_id,
+                target_name=f"{restored['code']} ({restored['name']})",
+                detail={"target_version_id": version_id},
+            )
+            return restored
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -587,7 +818,7 @@ def create_app(
         )
         return batch.to_dict()
 
-    # -------------------- 事件触发驱动与测点变位监听 --------------------
+    # -------------------- 事件触发驱动、测点变位监听与消息总线直连 --------------------
 
     @app.get("/api/events/recent")
     def api_events_recent(limit: int = Query(default=50, ge=1, le=120)):
@@ -595,6 +826,7 @@ def create_app(
             "items": engine.get_recent_events(limit=limit),
             "watched_bindings": engine.list_watched_trigger_bindings(),
             "event_watch": scheduler.status().get("event_watch", {}),
+            "message_bus": bus.status(),
         }
 
     @app.post("/api/events/trigger")
@@ -614,12 +846,251 @@ def create_app(
         )
 
     @app.post("/api/events/watch/start")
-    def api_event_watch_start(_session: dict[str, Any] = Depends(_require_engineer)):
-        return scheduler.set_event_watch(True)
+    def api_event_watch_start(
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        res = scheduler.set_event_watch(True)
+        _audit(request, session, "event_watch.start", target_type="event_watch")
+        return res
 
     @app.post("/api/events/watch/stop")
-    def api_event_watch_stop(_session: dict[str, Any] = Depends(_require_engineer)):
-        return scheduler.set_event_watch(False)
+    def api_event_watch_stop(
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        res = scheduler.set_event_watch(False)
+        _audit(request, session, "event_watch.stop", target_type="event_watch")
+        return res
+
+    @app.get("/api/events/bus/status")
+    def api_bus_status():
+        return bus.status()
+
+    @app.put("/api/events/bus/config")
+    def api_bus_update_config(
+        req: MessageBusConfigRequest,
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        patch = req.model_dump(exclude_none=True)
+        res = bus.update_config(patch)
+        _audit(
+            request,
+            session,
+            "bus.config",
+            target_type="message_bus",
+            target_name=res["config"]["protocol"],
+            detail={"protocol": res["config"]["protocol"], "auto_start": res["config"]["auto_start"]},
+        )
+        return res
+
+    @app.post("/api/events/bus/start")
+    def api_bus_start(
+        request: Request,
+        req: MessageBusStartRequest | None = None,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        proto = req.protocol if req is not None else None
+        try:
+            res = bus.start(protocol=proto)
+            _audit(
+                request,
+                session,
+                "bus.start",
+                target_type="message_bus",
+                target_name=res["active_protocol"] or res["config"]["protocol"],
+            )
+            return res
+        except (ValueError, RuntimeError) as exc:
+            _audit(
+                request,
+                session,
+                "bus.start",
+                target_type="message_bus",
+                target_name=proto or bus.get_config()["protocol"],
+                detail={"error": str(exc)},
+                status="failed",
+            )
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/events/bus/stop")
+    def api_bus_stop(
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        res = bus.stop()
+        _audit(request, session, "bus.stop", target_type="message_bus")
+        return res
+
+    @app.post("/api/events/bus/simulate")
+    def api_bus_simulate(req: MessageBusSimulateRequest, request: Request):
+        """离线模拟一条 MQTT/Redis/Kafka 总线消息注入，便于无 Broker 时联调验证。"""
+        cfg = bus.get_config()
+        effective_write = cfg["write_back"] if req.write_back is None else bool(req.write_back)
+        session: dict[str, Any] | None = None
+        if effective_write:
+            session = _require_engineer(request)
+        try:
+            evt = bus.handle_incoming_message(
+                req.payload,
+                protocol=req.protocol or cfg["protocol"],
+                write_back_override=req.write_back,
+            )
+            _audit(
+                request,
+                session,
+                "bus.simulate",
+                target_type="message_bus",
+                target_name=req.protocol or cfg["protocol"],
+                detail={"matched": evt["matched_codes"], "total": evt["total"], "write_back": effective_write},
+            )
+            return {**evt, "bus": bus.status()}
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"消息 JSON 格式错误: {exc}") from exc
+
+    # -------------------- 常用公式模板库 --------------------
+
+    @app.get("/api/templates")
+    def api_list_templates(
+        category: str = Query(default=""),
+        search: str = Query(default=""),
+    ):
+        items = engine.store.list_templates(category=category, search=search)
+        all_items = engine.store.list_templates() if (category or search) else items
+        categories = list(dict.fromkeys(it["category"] for it in all_items))
+        return {"items": items, "total": len(items), "categories": categories}
+
+    @app.post("/api/templates")
+    def api_create_template(
+        req: TemplateCreateRequest,
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        try:
+            created = engine.store.create_template(
+                req.model_dump(), author=session["username"]
+            )
+            _audit(
+                request,
+                session,
+                "template.create",
+                target_type="template",
+                target_id=created["template_id"],
+                target_name=created["name"],
+                detail={"category": created["category"]},
+            )
+            return created
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/templates/{template_id}")
+    def api_delete_template(
+        template_id: int,
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        try:
+            tpl = engine.store.get_template(template_id)
+            engine.store.delete_template(template_id)
+            _audit(
+                request,
+                session,
+                "template.delete",
+                target_type="template",
+                target_id=template_id,
+                target_name=tpl["name"] if tpl else str(template_id),
+            )
+            return {"deleted": True, "template_id": template_id}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/templates/{template_id}/apply")
+    def api_apply_template(
+        template_id: int,
+        request: Request,
+        req: TemplateApplyRequest | None = None,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        try:
+            overrides = req.model_dump(exclude_none=True) if req is not None else {}
+            created = engine.store.apply_template_to_new_formula(
+                template_id, overrides=overrides, author=session["username"]
+            )
+            _audit(
+                request,
+                session,
+                "template.apply",
+                target_type="formula",
+                target_id=created["id"],
+                target_name=f"{created['code']} ({created['name']})",
+                detail={"template_id": template_id},
+            )
+            return created
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # -------------------- 完整操作审计与报表导出 --------------------
+
+    @app.get("/api/audit/logs")
+    def api_audit_logs(
+        start_time: str = Query(default=""),
+        end_time: str = Query(default=""),
+        action: str = Query(default=""),
+        actor: str = Query(default=""),
+        search: str = Query(default=""),
+        limit: int = Query(default=200, ge=1, le=2000),
+    ):
+        return engine.store.query_audit_logs(
+            start_time=start_time,
+            end_time=end_time,
+            action=action,
+            actor=actor,
+            search=search,
+            limit=limit,
+        )
+
+    @app.get("/api/audit/export")
+    def api_audit_export(
+        format: str = Query(default="csv", pattern="^(csv|json)$"),
+        start_time: str = Query(default=""),
+        end_time: str = Query(default=""),
+        action: str = Query(default=""),
+        actor: str = Query(default=""),
+        search: str = Query(default=""),
+    ):
+        """按时间区间与条件导出完整操作审计报表（支持 Excel 友好 CSV 与结构化 JSON）。"""
+        filters = {
+            "start_time": start_time,
+            "end_time": end_time,
+            "action": action,
+            "actor": actor,
+            "search": search,
+        }
+        if format == "json":
+            data = engine.store.query_audit_logs(**filters, limit=5000)
+            payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+            return Response(
+                content=payload,
+                media_type="application/json; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="Formula_Studio_Audit.json"',
+                    "Cache-Control": "no-cache",
+                },
+            )
+        csv_bytes = engine.store.export_audit_csv(**filters)
+        return Response(
+            content=csv_bytes,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="Formula_Studio_Audit.csv"',
+                "Cache-Control": "no-cache",
+            },
+        )
 
     # -------------------- 计算性能统计与慢计算阈值 --------------------
 
@@ -636,9 +1107,18 @@ def create_app(
     @app.put("/api/settings/performance")
     def api_update_performance_settings(
         req: PerformanceSettingsRequest,
-        _session: dict[str, Any] = Depends(_require_engineer),
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         saved = engine.set_slow_threshold_ms(req.slow_threshold_ms)
+        _audit(
+            request,
+            session,
+            "perf.threshold",
+            target_type="setting",
+            target_name="slow_threshold_ms",
+            detail={"slow_threshold_ms": saved},
+        )
         return {"slow_threshold_ms": saved}
 
     # -------------------- 监视、历史与调度控制 --------------------
@@ -737,10 +1217,19 @@ def create_app(
 
     @app.delete("/api/history")
     def api_clear_history(
+        request: Request,
         formula_id: int | None = Query(default=None),
-        _session: dict[str, Any] = Depends(_require_engineer),
+        session: dict[str, Any] = Depends(_require_engineer),
     ):
         removed = engine.store.clear_history(formula_id=formula_id)
+        _audit(
+            request,
+            session,
+            "history.clear",
+            target_type="history",
+            target_id=formula_id if formula_id is not None else "all",
+            detail={"cleared": removed},
+        )
         return {"cleared": removed}
 
     @app.get("/api/scheduler/status")
@@ -748,13 +1237,21 @@ def create_app(
         return scheduler.status()
 
     @app.post("/api/scheduler/start")
-    def api_scheduler_start(_session: dict[str, Any] = Depends(_require_engineer)):
+    def api_scheduler_start(
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
         scheduler.start()
+        _audit(request, session, "scheduler.start", target_type="scheduler")
         return scheduler.status()
 
     @app.post("/api/scheduler/stop")
-    def api_scheduler_stop(_session: dict[str, Any] = Depends(_require_engineer)):
+    def api_scheduler_stop(
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
         scheduler.stop()
+        _audit(request, session, "scheduler.stop", target_type="scheduler")
         return scheduler.status()
 
     # -------------------- 多级目录 SQLite 数据库浏览 --------------------

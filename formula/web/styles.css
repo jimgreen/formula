@@ -5893,7 +5893,7 @@ body.view-dashboard .workbench-content {
   }
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1320px) {
   .bridge-crest {
     display: none;
   }
@@ -6207,7 +6207,7 @@ body.is-readonly .code-textarea {
   cursor: default;
 }
 
-@media (max-width: 1280px) {
+@media (max-width: 1360px) {
   .live-clock {
     display: none;
   }
@@ -6215,4 +6215,218 @@ body.is-readonly .code-textarea {
 
 .cell-edit input.is-dim {
   opacity: 0.42;
+}
+
+/* 模态弹窗 11：常用公式模板库 */
+.templates-body {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  height: min(68vh, 560px);
+  min-height: 380px;
+}
+
+.templates-list-col {
+  border-right: var(--border);
+  background: var(--bg-subtle);
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tpl-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.tpl-item:hover {
+  border-color: var(--accent);
+}
+
+.tpl-item.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.tpl-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tpl-item-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tpl-item-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.templates-detail-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-surface);
+}
+
+.tpl-desc-bar {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border-bottom: var(--border);
+}
+
+.tpl-desc-bar:empty {
+  display: none;
+}
+
+.tpl-code-preview {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg-solid);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow: auto;
+  max-height: 220px;
+  border-bottom: var(--border);
+  white-space: pre;
+}
+
+.tpl-vars-wrap {
+  flex: 1 1 auto;
+  min-height: 110px;
+}
+
+/* 模态弹窗 12：完整操作审计与报表导出 */
+.audit-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  background: var(--bg-subtle);
+  border-bottom: var(--border);
+  flex-wrap: wrap;
+}
+
+.audit-filter-bar input[type="datetime-local"] {
+  width: 162px;
+  font-size: 11.5px;
+}
+
+.audit-detail-cell {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+/* 模态弹窗 9 第 3 页签：消息总线直连 */
+.bus-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.bus-top-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border: var(--border);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+}
+
+.bus-top-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bus-config-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  border: var(--border);
+  border-radius: 6px;
+  background: var(--bg-surface);
+}
+
+.bus-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.bus-field-wide {
+  grid-column: span 2;
+}
+
+.bus-stats-bar {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: var(--border);
+  background: var(--bg-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.bus-stats-bar.is-err {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.bus-sim-box {
+  border: var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.bus-sim-textarea {
+  width: 100%;
+  min-height: 118px;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  padding: 8px 10px;
+  background: var(--bg-solid);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+  display: block;
 }

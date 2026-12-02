@@ -220,7 +220,7 @@ def test_manual_page_and_downloads(tmp_path: Path):
             assert "项目背景、设计目的与产品特征" in r_page.text
             assert "项目总结" in r_page.text
             referenced = re.findall(r'/static/manual_assets/([^"\']+)', r_page.text)
-            assert len(referenced) >= 39, f"预期至少 39 张截图，实际 {len(referenced)}"
+            assert len(referenced) >= 42, f"预期至少 42 张截图，实际 {len(referenced)}"
             assets_dir = Path(__file__).resolve().parent.parent / "formula" / "web" / "manual_assets"
             for name in referenced:
                 assert (assets_dir / name).is_file(), f"缺少说明书截图资源: {name}"
@@ -230,7 +230,7 @@ def test_manual_page_and_downloads(tmp_path: Path):
             assert r_html.status_code == 200
             assert "attachment" in r_html.headers.get("content-disposition", "")
             assert "Formula_Studio_Manual.html" in r_html.headers.get("content-disposition", "")
-            assert r_html.text.count("data:image/png;base64,") >= 39
+            assert r_html.text.count("data:image/png;base64,") >= 42
             assert "/static/manual_assets/" not in r_html.text
 
             # 3. 高清矢量 PDF 下载（35 图完整渲染）
@@ -573,5 +573,284 @@ def test_performance_stats_and_slow_threshold(tmp_path: Path):
             r_mon = await client.get("/api/monitor")
             assert r_mon.json()["summary"]["slow_formulas"] >= 1
             assert r_mon.json()["formulas"][0]["runtime"]["is_slow"] is True
+
+    asyncio.run(_run())
+
+
+def test_formula_templates_crud_and_apply(tmp_path: Path):
+    """验证 8 套内置公式模板查询、一键套用新建公式、自定义模板创建与内置保护。"""
+    app = _make_app(tmp_path)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_list = await client.get("/api/templates")
+            assert r_list.status_code == 200
+            data = r_list.json()
+            assert data["total"] >= 8
+            keys = {it["template_key"] for it in data["items"]}
+            assert {"apparent_power_pf", "bus_voltage_pu_vector", "first_order_lowpass", "energy_accumulator"} <= keys
+
+            # 按关键词筛选
+            r_search = await client.get("/api/templates", params={"search": "低通滤波"})
+            assert r_search.status_code == 200
+            assert r_search.json()["total"] >= 1
+
+            # 内置模板禁止删除
+            builtin_id = data["items"][0]["template_id"]
+            r_del_bi = await client.delete(f"/api/templates/{builtin_id}")
+            assert r_del_bi.status_code == 400
+
+            # 一键套用内置模板创建公式（默认禁用等待绑库）
+            r_apply = await client.post(
+                f"/api/templates/{builtin_id}/apply",
+                json={"code": "FROM_TPL_S_PF"},
+            )
+            assert r_apply.status_code == 200
+            created_f = r_apply.json()
+            assert created_f["code"] == "FROM_TPL_S_PF"
+            assert created_f["enabled"] is False
+            assert len(created_f["operands"]) >= 2
+
+            # 保存自定义模板 -> 删除自定义模板
+            r_custom = await client.post(
+                "/api/templates",
+                json={
+                    "name": "站内定制温升监测",
+                    "category": "自定义模板",
+                    "target_app": "scada",
+                    "formula_string": "dt = [t_hot[0] - t_amb[0]]",
+                    "operands": [
+                        {"var_name": "dt", "role": "write", "db_path": "sub/nested/demo.db"},
+                        {"var_name": "t_hot", "role": "read"},
+                        {"var_name": "t_amb", "role": "read"},
+                    ],
+                },
+            )
+            assert r_custom.status_code == 200
+            custom_tpl = r_custom.json()
+            assert custom_tpl["is_builtin"] is False
+            # 确认具体业务库路径已被自动剥离，便于跨库套用
+            assert all("db_path" not in op for op in custom_tpl["operands"])
+
+            r_del_c = await client.delete(f"/api/templates/{custom_tpl['template_id']}")
+            assert r_del_c.status_code == 200
+            assert r_del_c.json()["deleted"] is True
+
+    asyncio.run(_run())
+
+
+def test_audit_logs_and_report_exports(tmp_path: Path):
+    """验证关键操作全量审计入库、多维度筛选及 CSV (UTF-8 BOM) / JSON 报表导出。"""
+    app = _make_app(tmp_path)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 触发多类审计动作：新建 -> 修改 -> 批量启停 -> 回滚 -> 调阈值 -> 值班锁 -> 登录失败与成功
+            r_f = await client.post(
+                "/api/formulas",
+                json={"code": "AUDIT_F1", "name": "审计测试公式", "formula_string": "y = [1.0]"},
+            )
+            assert r_f.status_code == 200
+            fid = r_f.json()["id"]
+
+            r_u = await client.put(
+                f"/api/formulas/{fid}",
+                json={"formula_string": "y = [2.0]"},
+            )
+            assert r_u.status_code == 200
+
+            r_be = await client.post(
+                "/api/formulas/batch-enable",
+                json={"ids": [fid], "enabled": False},
+            )
+            assert r_be.status_code == 200
+
+            vers = (await client.get(f"/api/formulas/{fid}/versions")).json()["items"]
+            v1_id = min(vers, key=lambda x: x["version_no"])["version_id"]
+            r_rb = await client.post(f"/api/formulas/{fid}/versions/{v1_id}/rollback")
+            assert r_rb.status_code == 200
+
+            r_thr = await client.put("/api/settings/performance", json={"slow_threshold_ms": 25.0})
+            assert r_thr.status_code == 200
+
+            r_lock = await client.post("/api/auth/lock-viewer")
+            assert r_lock.status_code == 200
+
+            r_bad = await client.post(
+                "/api/auth/login", json={"username": "engineer", "password": "wrong"}
+            )
+            assert r_bad.status_code == 401
+
+            r_ok = await client.post(
+                "/api/auth/login", json={"username": "engineer", "password": "engineer123"}
+            )
+            assert r_ok.status_code == 200
+
+            # 查询全量审计流水
+            r_logs = await client.get("/api/audit/logs", params={"limit": 100})
+            assert r_logs.status_code == 200
+            logs = r_logs.json()
+            actions_seen = {it["action"] for it in logs["items"]}
+            assert {
+                "formula.create",
+                "formula.update",
+                "formula.batch_enable",
+                "formula.rollback",
+                "perf.threshold",
+                "auth.lock_viewer",
+                "auth.login",
+            } <= actions_seen
+            assert any(it["action"] == "auth.login" and it["status"] == "failed" for it in logs["items"])
+
+            # 按动作筛选
+            r_filt = await client.get("/api/audit/logs", params={"action": "formula.rollback"})
+            assert r_filt.status_code == 200
+            assert r_filt.json()["total"] == 1
+
+            # 导出 CSV (带 UTF-8 BOM)
+            r_csv = await client.get("/api/audit/export", params={"format": "csv"})
+            assert r_csv.status_code == 200
+            assert r_csv.content.startswith(b"\xef\xbb\xbf")
+            csv_text = r_csv.content.decode("utf-8-sig")
+            assert "formula.rollback" in csv_text and "AUDIT_F1" in csv_text
+
+            # 导出 JSON
+            r_json = await client.get(
+                "/api/audit/export", params={"format": "json", "action": "perf.threshold"}
+            )
+            assert r_json.status_code == 200
+            exported = r_json.json()
+            assert exported["total"] == 1
+            assert exported["items"][0]["action"] == "perf.threshold"
+
+    asyncio.run(_run())
+
+
+def test_message_bus_config_drivers_and_simulate(tmp_path: Path):
+    """验证消息总线配置持久化、可选驱动探测及离线模拟 JSON 消息级联触发计算。"""
+    app = _make_app(tmp_path)
+    demo_db = app.state.engine.workspace_root / "sub" / "nested" / "demo.db"
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 1. 状态与驱动探测
+            r_st = await client.get("/api/events/bus/status")
+            assert r_st.status_code == 200
+            st = r_st.json()
+            assert set(st["drivers"].keys()) == {"mqtt", "redis", "kafka"}
+            assert st["running"] is False
+
+            # 2. 更新配置持久化（MQTT / Redis / Kafka）
+            r_cfg = await client.put(
+                "/api/events/bus/config",
+                json={
+                    "protocol": "redis",
+                    "cascade": True,
+                    "write_back": True,
+                    "redis": {"host": "10.0.0.8", "port": 6380, "channel": "scada:points"},
+                },
+            )
+            assert r_cfg.status_code == 200
+            cfg = r_cfg.json()["config"]
+            assert cfg["protocol"] == "redis"
+            assert cfg["redis"]["host"] == "10.0.0.8"
+            assert cfg["redis"]["channel"] == "scada:points"
+
+            # 若本机未安装对应驱动，启动应返回清晰 400 安装提示
+            if not st["drivers"]["redis"]["installed"]:
+                r_start = await client.post("/api/events/bus/start", json={"protocol": "redis"})
+                assert r_start.status_code == 400
+                assert "pip install redis" in r_start.json()["detail"]
+
+            # 3. 创建上下游级联公式，通过模拟总线消息直接触发整条链路
+            await client.post(
+                "/api/formulas",
+                json={
+                    "code": "BUS_UP",
+                    "name": "总线触发上游",
+                    "update_type": 2,
+                    "compute_order": 10,
+                    "formula_string": "b = [a[0] + 10.0]",
+                    "operands": [
+                        {
+                            "slot_index": 1,
+                            "var_name": "b",
+                            "role": "write",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "b",
+                        },
+                        {
+                            "slot_index": 2,
+                            "var_name": "a",
+                            "role": "read",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "a",
+                        },
+                    ],
+                },
+            )
+            await client.post(
+                "/api/formulas",
+                json={
+                    "code": "BUS_DOWN",
+                    "name": "总线级联下游",
+                    "update_type": 2,
+                    "compute_order": 20,
+                    "formula_string": "tot = [b[0] * 3.0]",
+                    "operands": [
+                        {
+                            "slot_index": 1,
+                            "var_name": "tot",
+                            "role": "write",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "total",
+                        },
+                        {
+                            "slot_index": 2,
+                            "var_name": "b",
+                            "role": "read",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "b",
+                        },
+                    ],
+                },
+            )
+
+            # 模拟 MQTT 收到测点 a 变位 JSON：初始 a=12.5 -> b=22.5 -> total=67.5
+            r_sim = await client.post(
+                "/api/events/bus/simulate",
+                json={
+                    "protocol": "mqtt",
+                    "payload": {
+                        "db_path": "sub/nested/demo.db",
+                        "table_name": "meter",
+                        "pk": {"id": 1},
+                        "column_name": "a",
+                    },
+                },
+            )
+            assert r_sim.status_code == 200
+            sim = r_sim.json()
+            assert sim["source"] == "bus:mqtt"
+            assert sim["matched_codes"] == ["BUS_UP", "BUS_DOWN"]
+            assert sim["succeeded"] == 2
+            assert sim["bus"]["received_count"] == 1
+            assert sim["bus"]["triggered_count"] == 1
+
+            conn = sqlite3.connect(demo_db)
+            row = conn.execute("SELECT b, total FROM meter WHERE id = 1").fetchone()
+            conn.close()
+            assert row[0] == 22.5 and row[1] == 67.5
 
     asyncio.run(_run())

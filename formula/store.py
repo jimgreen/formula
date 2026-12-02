@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import csv
 import difflib
+import io
 import json
 import math
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,7 @@ from typing import Any
 from .config import normalize_relative_db_path
 from .parser import normalize_role, validate_var_name
 from .rtdb_schema import sync_table_registry
+from .templates import BUILTIN_FORMULA_TEMPLATES
 
 DEFAULT_FORMULA_TYPES: list[tuple[int, str, int, str]] = [
     (1, "遥测计算", 10, "遥测点换算、加权与合成"),
@@ -132,11 +136,47 @@ CREATE TABLE IF NOT EXISTS sys_formula_settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS sys_formula_template (
+    template_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_key TEXT UNIQUE,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '遥测计算',
+    target_app TEXT NOT NULL DEFAULT 'scada',
+    update_type INTEGER NOT NULL DEFAULT 1,
+    update_time INTEGER NOT NULL DEFAULT 5,
+    compute_order INTEGER NOT NULL DEFAULT 50,
+    sync_qual_time INTEGER NOT NULL DEFAULT 1,
+    formula_string TEXT NOT NULL,
+    operands_json TEXT NOT NULL DEFAULT '[]',
+    description TEXT NOT NULL DEFAULT '',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    author TEXT NOT NULL DEFAULT 'system',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sys_audit_log (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    epoch_ms INTEGER NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'engineer',
+    role TEXT NOT NULL DEFAULT 'engineer',
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT '',
+    target_id TEXT NOT NULL DEFAULT '',
+    target_name TEXT NOT NULL DEFAULT '',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'ok',
+    client_ip TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_formula_define_type ON sys_formula_define(formula_type, compute_order, id);
 CREATE INDEX IF NOT EXISTS idx_formula_define_app ON sys_formula_define(target_app, enabled, compute_order);
 CREATE INDEX IF NOT EXISTS idx_formula_history_fid_time ON formula_calc_history(formula_id, epoch_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_formula_history_time ON formula_calc_history(epoch_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_formula_version_fid_no ON formula_version_history(formula_id, version_no DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_log_time ON sys_audit_log(epoch_ms DESC, audit_id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_log_action ON sys_audit_log(action, epoch_ms DESC);
 """
 
 
@@ -293,6 +333,7 @@ class FormulaStore:
                         """,
                         [(tid, name, order, remark, now, now) for tid, name, order, remark in DEFAULT_FORMULA_TYPES],
                     )
+                self._ensure_builtin_templates_tx(conn, now)
                 sync_table_registry(
                     conn,
                     self.formula_db,
@@ -1918,3 +1959,411 @@ class FormulaStore:
             "global_max_ms": round(all_sorted[-1], 3) if all_sorted else 0.0,
         }
         return {"summary": summary, "items": items[: max(1, int(limit))]}
+
+
+    # -------------------- 常用公式模板库管理 --------------------
+
+    def _ensure_builtin_templates_tx(self, conn: sqlite3.Connection, now: str) -> None:
+        """幂等初始化内置高频公式模板（已有模板键不覆盖用户自定义）。"""
+        for tpl in BUILTIN_FORMULA_TEMPLATES:
+            key = tpl["template_key"]
+            exists = conn.execute(
+                "SELECT 1 FROM sys_formula_template WHERE template_key = ?", (key,)
+            ).fetchone()
+            if exists is not None:
+                continue
+            conn.execute(
+                """
+                INSERT INTO sys_formula_template(
+                    template_key, name, category, target_app, update_type, update_time,
+                    compute_order, sync_qual_time, formula_string, operands_json,
+                    description, is_builtin, author, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'system', ?, ?)
+                """,
+                (
+                    key,
+                    tpl["name"],
+                    tpl["category"],
+                    tpl["target_app"],
+                    int(tpl["update_type"]),
+                    int(tpl["update_time"]),
+                    int(tpl["compute_order"]),
+                    1 if tpl.get("sync_qual_time", True) else 0,
+                    tpl["formula_string"],
+                    json.dumps(tpl["operands"], ensure_ascii=False),
+                    tpl["description"],
+                    now,
+                    now,
+                ),
+            )
+
+    @staticmethod
+    def _hydrate_template_row(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "template_id": r["template_id"],
+            "template_key": r["template_key"] or "",
+            "name": r["name"],
+            "category": r["category"],
+            "target_app": r["target_app"],
+            "update_type": r["update_type"],
+            "update_time": r["update_time"],
+            "compute_order": r["compute_order"],
+            "sync_qual_time": bool(r["sync_qual_time"]),
+            "formula_string": r["formula_string"],
+            "operands": json.loads(r["operands_json"] or "[]"),
+            "description": r["description"],
+            "is_builtin": bool(r["is_builtin"]),
+            "author": r["author"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def list_templates(self, *, category: str = "", search: str = "") -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if category and category != "all":
+            clauses.append("category = ?")
+            params.append(category)
+        if search.strip():
+            kw = f"%{search.strip()}%"
+            clauses.append("(name LIKE ? OR description LIKE ? OR formula_string LIKE ? OR category LIKE ?)")
+            params.extend([kw, kw, kw, kw])
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM sys_formula_template
+                {where_sql}
+                ORDER BY is_builtin DESC, category ASC, template_id ASC
+                """,
+                params,
+            ).fetchall()
+            return [self._hydrate_template_row(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_template(self, template_id: int) -> dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM sys_formula_template WHERE template_id = ?", (template_id,)
+            ).fetchone()
+            return self._hydrate_template_row(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def create_template(self, payload: dict[str, Any], *, author: str = "engineer") -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValueError("模板名称不能为空")
+        formula_string = str(payload.get("formula_string") or "").strip()
+        if not formula_string:
+            raise ValueError("模板公式代码不能为空")
+
+        # 剥离具体业务库路径与行记录（保留变量名、角色、整列标志与缺省值），方便跨库套用
+        raw_ops = payload.get("operands") or []
+        clean_ops: list[dict[str, Any]] = []
+        for idx, op in enumerate(raw_ops, start=1):
+            pk = op.get("pk") if isinstance(op.get("pk"), dict) else {}
+            keep_pk = {"mode": "all"} if pk.get("mode") == "all" else {}
+            clean_ops.append(
+                {
+                    "slot_index": idx,
+                    "var_name": str(op.get("var_name") or f"v{idx}").strip(),
+                    "role": normalize_role(op.get("role"), default="read"),
+                    "pk": keep_pk,
+                    "default_value": op.get("default_value"),
+                }
+            )
+
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO sys_formula_template(
+                        template_key, name, category, target_app, update_type, update_time,
+                        compute_order, sync_qual_time, formula_string, operands_json,
+                        description, is_builtin, author, created_at, updated_at
+                    ) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    """,
+                    (
+                        name,
+                        str(payload.get("category") or "自定义模板").strip() or "自定义模板",
+                        str(payload.get("target_app") or "scada").strip() or "scada",
+                        int(payload.get("update_type", 1)),
+                        max(1, int(payload.get("update_time", 5))),
+                        int(payload.get("compute_order", 50)),
+                        1 if payload.get("sync_qual_time", True) else 0,
+                        formula_string,
+                        json.dumps(clean_ops, ensure_ascii=False),
+                        str(payload.get("description") or "").strip(),
+                        author or "engineer",
+                        now,
+                        now,
+                    ),
+                )
+                tid = int(cur.lastrowid)
+            created = self.get_template(tid)
+            assert created is not None
+            return created
+        finally:
+            conn.close()
+
+    def delete_template(self, template_id: int) -> None:
+        tpl = self.get_template(template_id)
+        if tpl is None:
+            raise KeyError(f"公式模板不存在: {template_id}")
+        if tpl["is_builtin"]:
+            raise ValueError("内置官方模板受保护，不允许删除")
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute("DELETE FROM sys_formula_template WHERE template_id = ?", (template_id,))
+        finally:
+            conn.close()
+
+    def apply_template_to_new_formula(
+        self,
+        template_id: int,
+        *,
+        overrides: dict[str, Any] | None = None,
+        author: str = "engineer",
+    ) -> dict[str, Any]:
+        """根据指定模板一键创建一条新公式（自动匹配同名分类并生成唯一 code）。"""
+        tpl = self.get_template(template_id)
+        if tpl is None:
+            raise KeyError(f"公式模板不存在: {template_id}")
+        ov = overrides or {}
+        # 优先按模板分类名匹配现有公式分类
+        types = self.list_types()
+        matched_type_id = types[0]["type_id"] if types else 1
+        for t in types:
+            if t["name"] == tpl["category"]:
+                matched_type_id = t["type_id"]
+                break
+        if ov.get("formula_type") is not None:
+            matched_type_id = int(ov["formula_type"])
+
+        # 生成唯一英文标识
+        desired_code = str(ov.get("code") or "").strip()
+        if not desired_code:
+            base = (tpl["template_key"] or f"TPL_{template_id}").upper()[:20]
+            cand = base
+            seq = 1
+            while self.get_formula_by_code(cand) is not None:
+                seq += 1
+                cand = f"{base}_{seq}"
+            desired_code = cand
+
+        payload = {
+            "code": desired_code,
+            "name": str(ov.get("name") or tpl["name"]).strip() or tpl["name"],
+            "target_app": str(ov.get("target_app") or tpl["target_app"]),
+            "formula_type": matched_type_id,
+            "update_type": int(ov.get("update_type", tpl["update_type"])),
+            "update_time": int(ov.get("update_time", tpl["update_time"])),
+            "compute_order": int(ov.get("compute_order", tpl["compute_order"])),
+            "sync_qual_time": bool(ov.get("sync_qual_time", tpl["sync_qual_time"])),
+            "enabled": bool(ov.get("enabled", False)),  # 刚套用模板尚未绑业务库，默认先置禁用更安全
+            "formula_string": tpl["formula_string"],
+            "description": str(ov.get("description") or tpl["description"]),
+            "operands": [
+                {
+                    "slot_index": idx,
+                    "var_name": op["var_name"],
+                    "role": op.get("role", "read"),
+                    "db_path": "",
+                    "table_name": "",
+                    "pk": op.get("pk") or {},
+                    "column_name": "",
+                    "display_name": "",
+                    "default_value": op.get("default_value"),
+                }
+                for idx, op in enumerate(tpl["operands"], start=1)
+            ],
+            "_author": author,
+            "_version_summary": f"套用模板: {tpl['name']}",
+        }
+        return self.create_formula(payload)
+
+    # -------------------- 完整操作审计日志与报表导出 --------------------
+
+    def record_audit(
+        self,
+        *,
+        actor: str,
+        role: str,
+        action: str,
+        target_type: str = "",
+        target_id: str | int = "",
+        target_name: str = "",
+        detail: dict[str, Any] | None = None,
+        status: str = "ok",
+        client_ip: str = "",
+        max_rows: int = 10000,
+    ) -> int:
+        now = _now_iso()
+        epoch_ms = int(time.time() * 1000)
+        conn = self._connect()
+        try:
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO sys_audit_log(
+                        created_at, epoch_ms, actor, role, action,
+                        target_type, target_id, target_name, detail_json, status, client_ip
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        now,
+                        epoch_ms,
+                        str(actor or "unknown"),
+                        str(role or "viewer"),
+                        str(action or ""),
+                        str(target_type or ""),
+                        str(target_id or ""),
+                        str(target_name or ""),
+                        json.dumps(detail or {}, ensure_ascii=False),
+                        str(status or "ok"),
+                        str(client_ip or ""),
+                    ),
+                )
+                aid = int(cur.lastrowid)
+                if aid % 200 == 0:
+                    conn.execute(
+                        """
+                        DELETE FROM sys_audit_log
+                        WHERE audit_id NOT IN (
+                            SELECT audit_id FROM sys_audit_log ORDER BY audit_id DESC LIMIT ?
+                        )
+                        """,
+                        (max_rows,),
+                    )
+                return aid
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _parse_iso_to_epoch_ms(raw: str, *, end_of_day: bool = False) -> int | None:
+        text = str(raw or "").strip()
+        if not text:
+            return None
+        try:
+            if len(text) == 10:  # YYYY-MM-DD
+                text = f"{text}T23:59:59.999" if end_of_day else f"{text}T00:00:00"
+            elif len(text) == 16 and "T" in text:  # YYYY-MM-DDTHH:MM
+                text = f"{text}:59.999" if end_of_day else f"{text}:00"
+            dt = datetime.fromisoformat(text)
+            if dt.tzinfo is None:
+                dt = dt.astimezone()
+            return int(dt.timestamp() * 1000)
+        except Exception:
+            return None
+
+    def query_audit_logs(
+        self,
+        *,
+        start_time: str = "",
+        end_time: str = "",
+        action: str = "",
+        actor: str = "",
+        search: str = "",
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        lim = min(max(1, int(limit)), 5000)
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        start_ms = self._parse_iso_to_epoch_ms(start_time, end_of_day=False)
+        end_ms = self._parse_iso_to_epoch_ms(end_time, end_of_day=True)
+        if start_ms is not None:
+            clauses.append("epoch_ms >= ?")
+            params.append(start_ms)
+        if end_ms is not None:
+            clauses.append("epoch_ms <= ?")
+            params.append(end_ms)
+        if action and action != "all":
+            clauses.append("action = ?")
+            params.append(action)
+        if actor and actor != "all":
+            clauses.append("actor = ?")
+            params.append(actor)
+        if search.strip():
+            kw = f"%{search.strip()}%"
+            clauses.append("(target_name LIKE ? OR target_id LIKE ? OR detail_json LIKE ? OR action LIKE ? OR actor LIKE ?)")
+            params.extend([kw, kw, kw, kw, kw])
+
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        conn = self._connect()
+        try:
+            total = int(
+                conn.execute(f"SELECT COUNT(*) FROM sys_audit_log{where_sql}", params).fetchone()[0]
+            )
+            rows = conn.execute(
+                f"""
+                SELECT * FROM sys_audit_log
+                {where_sql}
+                ORDER BY epoch_ms DESC, audit_id DESC
+                LIMIT ?
+                """,
+                [*params, lim],
+            ).fetchall()
+            actions = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT DISTINCT action FROM sys_audit_log ORDER BY action"
+                ).fetchall()
+            ]
+            actors = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT DISTINCT actor FROM sys_audit_log ORDER BY actor"
+                ).fetchall()
+            ]
+            items = [
+                {
+                    "audit_id": r["audit_id"],
+                    "created_at": r["created_at"],
+                    "epoch_ms": r["epoch_ms"],
+                    "actor": r["actor"],
+                    "role": r["role"],
+                    "action": r["action"],
+                    "target_type": r["target_type"],
+                    "target_id": r["target_id"],
+                    "target_name": r["target_name"],
+                    "detail": json.loads(r["detail_json"] or "{}"),
+                    "status": r["status"],
+                    "client_ip": r["client_ip"],
+                }
+                for r in rows
+            ]
+            return {"total": total, "items": items, "actions": actions, "actors": actors}
+        finally:
+            conn.close()
+
+    def export_audit_csv(self, **filters: Any) -> bytes:
+        """导出带 UTF-8 BOM 的 Excel 友好 CSV 审计报表。"""
+        data = self.query_audit_logs(**filters, limit=5000)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["ID", "时间", "操作人", "角色", "动作", "对象类型", "对象ID", "对象名称", "状态", "来源IP", "详情"])
+        for it in data["items"]:
+            writer.writerow(
+                [
+                    it["audit_id"],
+                    it["created_at"],
+                    it["actor"],
+                    it["role"],
+                    it["action"],
+                    it["target_type"],
+                    it["target_id"],
+                    it["target_name"],
+                    it["status"],
+                    it["client_ip"],
+                    json.dumps(it["detail"], ensure_ascii=False),
+                ]
+            )
+        return buf.getvalue().encode("utf-8-sig")

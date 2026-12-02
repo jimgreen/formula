@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261202-02" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261202-03" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -52,6 +52,9 @@
           <button type="button" id="btnOpenEvents" class="btn btn-compact btn-icon-only filter-trigger-btn" data-i18n-title="events.title" aria-label="Events">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
             <span id="eventWatchDot" class="watch-dot hidden" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="btnOpenAudit" class="btn btn-compact btn-icon-only" data-i18n-title="audit.title" aria-label="Audit Log">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
           </button>
           <button type="button" id="btnAuthRole" class="btn btn-compact btn-role" data-i18n-title="auth.title" aria-label="Role and Auth">
             <svg class="ico" id="authRoleIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
@@ -380,6 +383,10 @@
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     <span data-i18n="action.newFormula">新建公式</span>
                   </button>
+                  <button type="button" id="btnOpenTemplates" class="btn btn-compact" data-i18n-title="tpl.title">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                    <span data-i18n="tpl.btn">模板库</span>
+                  </button>
                   <button type="button" id="btnCopyFormula" class="btn btn-compact btn-icon-only" data-i18n-title="action.copy" aria-label="Copy">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                   </button>
@@ -456,6 +463,9 @@
                   </button>
                   <button type="button" id="btnFormulaVersions" class="btn btn-compact btn-icon-only" data-i18n-title="versions.title" aria-label="Version History">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/><path d="M3 12h2"/></svg>
+                  </button>
+                  <button type="button" id="btnSaveAsTemplate" class="btn btn-compact btn-icon-only" data-i18n-title="tpl.saveCurrent" aria-label="Save as Template">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
                   </button>
                   <button type="button" id="btnCalcSelected" class="btn btn-compact btn-icon-only" data-i18n-title="action.calcWrite" aria-label="Run and Write">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -1027,6 +1037,7 @@
         <div class="tabs-inline">
           <button type="button" class="tab-pill is-active" data-event-tab="recent" data-i18n="events.tabRecent">触发流水</button>
           <button type="button" class="tab-pill" data-event-tab="watched" data-i18n="events.tabWatched">监听测点</button>
+          <button type="button" class="tab-pill" data-event-tab="bus" data-i18n="bus.tab">消息总线直连</button>
         </div>
         <span class="mono-muted" id="eventsCountTag">0</span>
       </div>
@@ -1059,6 +1070,75 @@
           </thead>
           <tbody id="eventsWatchedBody"></tbody>
         </table>
+      </div>
+      <div class="bus-panel modal-table-body hidden" id="eventsBusWrap">
+        <div class="bus-top-bar">
+          <select id="busProtocolSelect" class="select-compact" aria-label="Bus Protocol">
+            <option value="mqtt">MQTT</option>
+            <option value="redis">Redis PubSub</option>
+            <option value="kafka">Kafka</option>
+          </select>
+          <span id="busDriverBadge" class="badge badge-muted">—</span>
+          <span id="busConnBadge" class="badge badge-muted">—</span>
+          <label class="inline-check">
+            <input type="checkbox" id="chkBusAutoStart" />
+            <span data-i18n="bus.autoStart">随服务自启</span>
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="chkBusCascade" checked />
+            <span data-i18n="events.cascade">级联下游</span>
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="chkBusWriteBack" checked />
+            <span data-i18n="events.writeBack">写回库</span>
+          </label>
+          <div class="bus-top-actions">
+            <button type="button" id="btnSaveBusConfig" class="btn btn-xs" data-i18n="action.save">保存</button>
+            <button type="button" id="btnToggleBusRun" class="btn btn-xs btn-primary" data-i18n="bus.start">启动直连</button>
+          </div>
+        </div>
+
+        <div class="bus-config-grid" id="busCfgMqtt">
+          <label class="bus-field"><span>Host</span><input type="text" id="busMqttHost" class="input-compact mono" value="127.0.0.1" /></label>
+          <label class="bus-field"><span>Port</span><input type="number" id="busMqttPort" class="input-compact mono" value="1883" /></label>
+          <label class="bus-field"><span>Topic</span><input type="text" id="busMqttTopic" class="input-compact mono" value="formula/events/#" /></label>
+          <label class="bus-field"><span>Client ID</span><input type="text" id="busMqttClientId" class="input-compact mono" value="formula-studio-sub" /></label>
+          <label class="bus-field"><span>Username</span><input type="text" id="busMqttUser" class="input-compact mono" /></label>
+          <label class="bus-field"><span>Password</span><input type="password" id="busMqttPass" class="input-compact mono" /></label>
+          <label class="bus-field"><span>QoS</span>
+            <select id="busMqttQos" class="select-compact">
+              <option value="0">0</option>
+              <option value="1">1</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="bus-config-grid hidden" id="busCfgRedis">
+          <label class="bus-field"><span>Host</span><input type="text" id="busRedisHost" class="input-compact mono" value="127.0.0.1" /></label>
+          <label class="bus-field"><span>Port</span><input type="number" id="busRedisPort" class="input-compact mono" value="6379" /></label>
+          <label class="bus-field"><span>DB</span><input type="number" id="busRedisDb" class="input-compact mono" value="0" /></label>
+          <label class="bus-field"><span>Channel</span><input type="text" id="busRedisChannel" class="input-compact mono" value="formula:events" /></label>
+          <label class="bus-field"><span>Password</span><input type="password" id="busRedisPass" class="input-compact mono" /></label>
+        </div>
+
+        <div class="bus-config-grid hidden" id="busCfgKafka">
+          <label class="bus-field bus-field-wide"><span>Bootstrap Servers</span><input type="text" id="busKafkaServers" class="input-compact mono" value="127.0.0.1:9092" /></label>
+          <label class="bus-field"><span>Topic</span><input type="text" id="busKafkaTopic" class="input-compact mono" value="formula-events" /></label>
+          <label class="bus-field"><span>Group ID</span><input type="text" id="busKafkaGroup" class="input-compact mono" value="formula-studio-group" /></label>
+        </div>
+
+        <div class="bus-stats-bar mono" id="busStatsBar">—</div>
+
+        <div class="bus-sim-box">
+          <div class="subbar">
+            <span class="subbar-title" data-i18n="bus.simulateTitle">模拟消息注入联调 (JSON)</span>
+            <div class="subbar-actions">
+              <button type="button" id="btnBusFillSample" class="btn btn-xs" data-i18n="bus.fillSample">填入示例</button>
+              <button type="button" id="btnBusSimulate" class="btn btn-xs btn-primary" data-i18n="bus.simulateSend">发送模拟消息</button>
+            </div>
+          </div>
+          <textarea id="busSimPayload" class="bus-sim-textarea mono" spellcheck="false" rows="4" placeholder='{"db_path": "realtime/scada/analog.db", "table_name": "meas_analog", "column_name": "value"}'></textarea>
+        </div>
       </div>
     </div>
   </div>
@@ -1109,6 +1189,126 @@
             <button type="submit" id="btnAuthLogin" class="btn btn-compact btn-primary" data-i18n="auth.loginUnlock">登录解锁</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 模态弹窗 11：常用公式模板库 ================= -->
+  <div id="templatesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-xl">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="tpl.title">常用公式模板库</h3>
+          <span class="mono-tag" id="tplCountTag">0</span>
+        </div>
+        <div class="modal-foot-actions">
+          <select id="tplCategoryFilter" class="select-compact" aria-label="Template Category"></select>
+          <input type="search" id="tplSearchInput" class="input-compact input-search" data-i18n-placeholder="tpl.searchPlaceholder" placeholder="搜索模板名称或代码..." />
+          <button type="button" id="btnCloseTemplates" class="icon-btn">✕</button>
+        </div>
+      </div>
+      <div class="templates-body">
+        <div class="templates-list-col" id="tplList"></div>
+        <div class="templates-detail-col">
+          <div class="subbar">
+            <div class="versions-diff-head">
+              <span class="subbar-title" id="tplDetailTitle">—</span>
+              <span class="mono-tag" id="tplDetailMeta">—</span>
+            </div>
+            <button type="button" id="btnDeleteTemplate" class="btn btn-xs btn-danger-ghost hidden" data-i18n="action.delete">删除</button>
+          </div>
+          <div class="tpl-desc-bar" id="tplDetailDesc"></div>
+          <pre class="tpl-code-preview mono" id="tplDetailCode">—</pre>
+          <div class="table-wrap tpl-vars-wrap">
+            <table class="grid-table">
+              <thead>
+                <tr>
+                  <th class="col-var" data-i18n="col.varName">变量名</th>
+                  <th class="col-role" data-i18n="col.role">角色</th>
+                  <th class="col-pk" data-i18n="col.row">行模式</th>
+                  <th class="col-def num" data-i18n="col.defaultVal">缺省值</th>
+                </tr>
+              </thead>
+              <tbody id="tplVarsBody"></tbody>
+            </table>
+          </div>
+          <div class="modal-foot">
+            <button type="button" id="btnFillDraftTemplate" class="btn btn-compact" data-i18n="tpl.fillDraft">填入当前草稿</button>
+            <button type="button" id="btnApplyNewTemplate" class="btn btn-compact btn-primary" data-i18n="tpl.applyNew">套用并新建公式</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 模态弹窗 12：完整操作审计与报表导出 ================= -->
+  <div id="auditModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-xl">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="audit.title">操作审计日志与报表导出</h3>
+          <span class="mono-tag" id="auditTotalTag">0</span>
+        </div>
+        <div class="modal-foot-actions">
+          <button type="button" id="btnExportAuditCsv" class="btn btn-xs" data-i18n="audit.exportCsv">导出 CSV</button>
+          <button type="button" id="btnExportAuditJson" class="btn btn-xs" data-i18n="audit.exportJson">导出 JSON</button>
+          <button type="button" id="btnRefreshAudit" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
+          <button type="button" id="btnCloseAudit" class="icon-btn">✕</button>
+        </div>
+      </div>
+      <div class="audit-filter-bar">
+        <input type="datetime-local" id="auditStartInput" class="input-compact mono" aria-label="Start Time" />
+        <span class="mono-muted">~</span>
+        <input type="datetime-local" id="auditEndInput" class="input-compact mono" aria-label="End Time" />
+        <select id="auditActionFilter" class="select-compact" aria-label="Action Filter"></select>
+        <select id="auditActorFilter" class="select-compact" aria-label="Actor Filter"></select>
+        <input type="search" id="auditSearchInput" class="input-compact input-search" data-i18n-placeholder="audit.searchPlaceholder" placeholder="对象 / 详情关键词..." />
+        <button type="button" id="btnQueryAudit" class="btn btn-xs btn-primary" data-i18n="audit.query">查询</button>
+      </div>
+      <div class="table-wrap modal-table-body">
+        <table class="grid-table">
+          <thead>
+            <tr>
+              <th class="col-time" data-i18n="col.time">时间</th>
+              <th class="col-app" data-i18n="audit.actor">操作人</th>
+              <th class="col-role" data-i18n="audit.role">角色</th>
+              <th class="col-code" data-i18n="audit.action">动作</th>
+              <th class="col-name" data-i18n="audit.target">对象</th>
+              <th class="col-st" data-i18n="col.status">状态</th>
+              <th class="col-app" data-i18n="audit.ip">来源 IP</th>
+              <th data-i18n="audit.detail">详情</th>
+            </tr>
+          </thead>
+          <tbody id="auditTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 模态弹窗 13：存为自定义公式模板 ================= -->
+  <div id="saveTemplateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3 class="modal-title" data-i18n="tpl.saveCurrent">存为自定义模板</h3>
+        <button type="button" class="icon-btn" id="btnCloseSaveTpl">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-row">
+          <span class="field-label" data-i18n="tpl.name">模板名称</span>
+          <input type="text" id="saveTplNameInput" class="input-compact" />
+        </label>
+        <label class="field-row">
+          <span class="field-label" data-i18n="col.type">分类</span>
+          <input type="text" id="saveTplCatInput" class="input-compact" value="自定义模板" />
+        </label>
+        <label class="field-row">
+          <span class="field-label" data-i18n="type.remark">备注</span>
+          <input type="text" id="saveTplDescInput" class="input-compact" />
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="btnCancelSaveTpl" class="btn btn-compact" data-i18n="action.cancel">取消</button>
+        <button type="button" id="btnConfirmSaveTpl" class="btn btn-compact btn-primary" data-i18n="action.save">保存</button>
       </div>
     </div>
   </div>
@@ -1208,7 +1408,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261202-02"></script>
-  <script src="/static/app.js?v=20261202-02"></script>
+  <script src="/static/i18n.js?v=20261202-03"></script>
+  <script src="/static/app.js?v=20261202-03"></script>
 </body>
 </html>

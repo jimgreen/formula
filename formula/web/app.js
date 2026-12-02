@@ -111,8 +111,19 @@ const state = {
     data: null,
   },
   events: {
-    tab: "recent", // recent | watched
+    tab: "recent", // recent | watched | bus
     data: null,
+  },
+  templates: {
+    items: [],
+    categories: [],
+    selectedId: null,
+  },
+  audit: {
+    data: null,
+  },
+  bus: {
+    status: null,
   },
 };
 
@@ -5827,6 +5838,12 @@ function applyReadonlyGuards() {
     "#btnHeroCalcAll",
     "#btnSavePerfThreshold",
     "#btnToggleEventWatch",
+    "#btnSaveAsTemplate",
+    "#btnApplyNewTemplate",
+    "#btnFillDraftTemplate",
+    "#btnDeleteTemplate",
+    "#btnSaveBusConfig",
+    "#btnToggleBusRun",
   ];
   writeBtnIds.forEach((sel) => {
     const el = $(sel);
@@ -5852,6 +5869,11 @@ function applyReadonlyGuards() {
   if (evWb) {
     if (ro) evWb.checked = false;
     evWb.disabled = ro;
+  }
+  const busWb = $("#chkBusWriteBack");
+  if (busWb) {
+    if (ro) busWb.checked = false;
+    busWb.disabled = ro;
   }
 }
 
@@ -6248,18 +6270,24 @@ function closeEventsModal() {
 }
 
 function switchEventTab(tab) {
-  state.events.tab = tab === "watched" ? "watched" : "recent";
+  state.events.tab = tab === "watched" || tab === "bus" ? tab : "recent";
   $$("[data-event-tab]").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.eventTab === state.events.tab);
   });
   $("#eventsRecentWrap")?.classList.toggle("hidden", state.events.tab !== "recent");
   $("#eventsWatchedWrap")?.classList.toggle("hidden", state.events.tab !== "watched");
+  $("#eventsBusWrap")?.classList.toggle("hidden", state.events.tab !== "bus");
   const data = state.events.data || {};
-  const cnt =
-    state.events.tab === "watched"
-      ? (data.watched_bindings || []).length
-      : (data.items || []).length;
-  $("#eventsCountTag").textContent = String(cnt);
+  if (state.events.tab === "bus") {
+    const b = state.bus.status || data.message_bus || {};
+    $("#eventsCountTag").textContent = `${(b.config?.protocol || "mqtt").toUpperCase()} · ${b.received_count ?? 0}`;
+  } else {
+    const cnt =
+      state.events.tab === "watched"
+        ? (data.watched_bindings || []).length
+        : (data.items || []).length;
+    $("#eventsCountTag").textContent = String(cnt);
+  }
 }
 
 async function refreshEventsModal() {
@@ -6271,6 +6299,9 @@ async function refreshEventsModal() {
     populateEventPresetSelect(res.watched_bindings || []);
     renderEventsRecentTable(res.items || []);
     renderEventsWatchedTable(res.watched_bindings || []);
+    if (res.message_bus) {
+      renderBusStatus(res.message_bus);
+    }
     switchEventTab(state.events.tab);
   } catch (err) {
     toast(err.message, "error");
@@ -6318,9 +6349,13 @@ function renderEventsRecentTable(items) {
   }
   tbody.innerHTML = items
     .map((ev) => {
-      const srcLabel =
-        ev.source === "db_change" ? I18N.t("events.sourceDb") : I18N.t("events.sourceApi");
-      const srcCls = ev.source === "db_change" ? "badge-ok" : "badge-idle";
+      const isBus = String(ev.source || "").startsWith("bus:");
+      const srcLabel = isBus
+        ? `${I18N.t("events.sourceBus")} (${String(ev.source).slice(4).toUpperCase()})`
+        : ev.source === "db_change"
+        ? I18N.t("events.sourceDb")
+        : I18N.t("events.sourceApi");
+      const srcCls = isBus ? "badge-warn" : ev.source === "db_change" ? "badge-ok" : "badge-idle";
       return `
         <tr>
           <td class="col-id mono">#${ev.event_id}</td>
@@ -6429,6 +6464,557 @@ async function toggleEventWatch() {
   }
 }
 
+/* ---------------- 5. 常用公式模板库 ---------------- */
+
+async function openTemplatesModal() {
+  $("#templatesModal")?.classList.remove("hidden");
+  applyReadonlyGuards();
+  await refreshTemplatesModal();
+}
+
+function closeTemplatesModal() {
+  $("#templatesModal")?.classList.add("hidden");
+}
+
+async function refreshTemplatesModal() {
+  const category = $("#tplCategoryFilter")?.value || "";
+  const search = ($("#tplSearchInput")?.value || "").trim();
+  const qs = new URLSearchParams();
+  if (category && category !== "all") qs.set("category", category);
+  if (search) qs.set("search", search);
+  try {
+    const res = await apiFetch(`/api/templates?${qs.toString()}`);
+    state.templates.items = res.items || [];
+    state.templates.categories = res.categories || [];
+    $("#tplCountTag").textContent = String(state.templates.items.length);
+
+    const catSel = $("#tplCategoryFilter");
+    if (catSel) {
+      const prev = catSel.value || "all";
+      const opts = [`<option value="all">${escHtml(I18N.t("tpl.allCategories"))}</option>`];
+      state.templates.categories.forEach((c) => {
+        opts.push(`<option value="${escHtml(c)}">${escHtml(c)}</option>`);
+      });
+      catSel.innerHTML = opts.join("");
+      catSel.value = Array.from(catSel.options).some((o) => o.value === prev) ? prev : "all";
+    }
+
+    renderTemplateList();
+    const exists = state.templates.items.some((x) => x.template_id === state.templates.selectedId);
+    const first = exists
+      ? state.templates.items.find((x) => x.template_id === state.templates.selectedId)
+      : state.templates.items[0];
+    selectTemplate(first ? first.template_id : null);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderTemplateList() {
+  const box = $("#tplList");
+  const items = state.templates.items || [];
+  if (!items.length) {
+    box.innerHTML = `<div class="diff-empty">${escHtml(I18N.t("tpl.empty"))}</div>`;
+    return;
+  }
+  box.innerHTML = items
+    .map((t) => {
+      const active = t.template_id === state.templates.selectedId;
+      const badge = t.is_builtin
+        ? `<span class="badge badge-ok">${escHtml(I18N.t("tpl.builtin"))}</span>`
+        : `<span class="badge badge-warn">${escHtml(I18N.t("tpl.custom"))}</span>`;
+      return `
+        <button type="button" class="tpl-item ${active ? "is-active" : ""}" data-tpl-id="${t.template_id}">
+          <div class="tpl-item-top">
+            <span class="tpl-item-name">${escHtml(t.name)}</span>
+            ${badge}
+          </div>
+          <div class="tpl-item-meta">
+            <span>${escHtml(t.category)}</span>
+            <span class="mono">${escHtml(t.target_app)} · ${(t.operands || []).length} vars</span>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function selectTemplate(templateId) {
+  state.templates.selectedId = templateId;
+  renderTemplateList();
+  const tpl = (state.templates.items || []).find((x) => x.template_id === templateId);
+  const delBtn = $("#btnDeleteTemplate");
+  if (!tpl) {
+    $("#tplDetailTitle").textContent = "—";
+    $("#tplDetailMeta").textContent = "—";
+    $("#tplDetailDesc").textContent = "";
+    $("#tplDetailCode").textContent = "—";
+    $("#tplVarsBody").innerHTML = `<tr><td colspan="4" class="empty-cell">—</td></tr>`;
+    delBtn?.classList.add("hidden");
+    return;
+  }
+  $("#tplDetailTitle").textContent = tpl.name;
+  $("#tplDetailMeta").textContent = `${tpl.category} · ${tpl.target_app} · ${tpl.update_type === 2 ? "event" : `${tpl.update_time}s`}`;
+  $("#tplDetailDesc").textContent = tpl.description || "";
+  $("#tplDetailCode").textContent = tpl.formula_string || "";
+  if (delBtn) {
+    delBtn.classList.toggle("hidden", Boolean(tpl.is_builtin));
+    delBtn.disabled = !canEdit();
+  }
+  const ops = tpl.operands || [];
+  $("#tplVarsBody").innerHTML = ops.length
+    ? ops
+        .map((op) => {
+          const pkMode = op.pk && op.pk.mode === "all" ? "[*] 整列" : "单行/多行";
+          const defVal = op.default_value !== null && op.default_value !== undefined ? String(op.default_value) : "—";
+          return `
+            <tr>
+              <td class="col-var mono"><strong>${escHtml(op.var_name)}</strong></td>
+              <td class="col-role"><span class="badge ${roleBadgeClass(op.role)}">${escHtml(roleLabel(op.role))}</span></td>
+              <td class="col-pk mono">${escHtml(pkMode)}</td>
+              <td class="col-def num mono">${escHtml(defVal)}</td>
+            </tr>
+          `;
+        })
+        .join("")
+    : `<tr><td colspan="4" class="empty-cell">—</td></tr>`;
+}
+
+function fillCurrentDraftFromTemplate() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const tpl = (state.templates.items || []).find((x) => x.template_id === state.templates.selectedId);
+  if (!tpl) return;
+  if (!state.draft) {
+    applyTemplateAsNewFormula();
+    return;
+  }
+  state.draft.formula_string = tpl.formula_string;
+  state.draft.sync_qual_time = Boolean(tpl.sync_qual_time);
+  state.draft.operands = (tpl.operands || []).map((op, idx) => ({
+    slot_index: idx + 1,
+    var_name: op.var_name,
+    role: op.role || "read",
+    db_path: "",
+    table_name: "",
+    pk: op.pk ? JSON.parse(JSON.stringify(op.pk)) : {},
+    column_name: "",
+    display_name: "",
+    default_value: op.default_value ?? null,
+  }));
+  state.draft.val_num = state.draft.operands.length;
+  state.varRenameOrigin = {};
+  state.draft.operands.forEach((op) => {
+    state.varRenameOrigin[op.slot_index] = op.var_name;
+  });
+  markDirty(true);
+  renderEditor();
+  closeTemplatesModal();
+  toast(I18N.t("tpl.filledDraft", { name: tpl.name }), "ok");
+}
+
+async function applyTemplateAsNewFormula() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const tpl = (state.templates.items || []).find((x) => x.template_id === state.templates.selectedId);
+  if (!tpl) return;
+  try {
+    const created = await apiFetch(`/api/templates/${tpl.template_id}/apply`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    closeTemplatesModal();
+    if (state.view !== "definitions") switchView("definitions");
+    state.isDirty = false;
+    await refreshDefinitionsData(false);
+    selectFormula(created.id, true);
+    toast(I18N.t("tpl.appliedNew", { code: created.code }), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function deleteSelectedTemplate() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const tpl = (state.templates.items || []).find((x) => x.template_id === state.templates.selectedId);
+  if (!tpl || tpl.is_builtin) return;
+  openConfirm(I18N.t("tpl.confirmDelete", { name: tpl.name }), async () => {
+    try {
+      await apiFetch(`/api/templates/${tpl.template_id}`, { method: "DELETE" });
+      state.templates.selectedId = null;
+      toast(I18N.t("tpl.deletedToast"), "ok");
+      await refreshTemplatesModal();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+}
+
+function openSaveTemplateModal() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  if (!state.draft) {
+    toast(I18N.t("tpl.selectFirst"), "warn");
+    return;
+  }
+  $("#saveTplNameInput").value = state.draft.name || state.draft.code || "";
+  $("#saveTplCatInput").value =
+    (state.types.find((t) => t.type_id === state.draft.formula_type)?.name) || "自定义模板";
+  $("#saveTplDescInput").value = state.draft.description || "";
+  $("#saveTemplateModal")?.classList.remove("hidden");
+  setTimeout(() => $("#saveTplNameInput")?.focus(), 40);
+}
+
+function closeSaveTemplateModal() {
+  $("#saveTemplateModal")?.classList.add("hidden");
+}
+
+async function confirmSaveCurrentAsTemplate() {
+  if (!canEdit() || !state.draft) return;
+  const name = ($("#saveTplNameInput")?.value || "").trim();
+  if (!name) return;
+  try {
+    const payload = {
+      name,
+      category: ($("#saveTplCatInput")?.value || "自定义模板").trim() || "自定义模板",
+      target_app: state.draft.target_app || "scada",
+      update_type: Number(state.draft.update_type || 1),
+      update_time: Number(state.draft.update_time || 5),
+      compute_order: Number(state.draft.compute_order || 50),
+      sync_qual_time: Boolean(state.draft.sync_qual_time),
+      formula_string: state.draft.formula_string || "",
+      description: ($("#saveTplDescInput")?.value || "").trim(),
+      operands: (state.draft.operands || []).map((op) => ({
+        slot_index: op.slot_index,
+        var_name: op.var_name,
+        role: op.role,
+        pk: op.pk || {},
+        default_value: op.default_value,
+      })),
+    };
+    const created = await apiFetch("/api/templates", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    closeSaveTemplateModal();
+    toast(I18N.t("tpl.savedToast", { name: created.name }), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+/* ---------------- 6. 完整操作审计与报表导出 ---------------- */
+
+async function openAuditModal() {
+  $("#auditModal")?.classList.remove("hidden");
+  await refreshAuditLogs();
+}
+
+function closeAuditModal() {
+  $("#auditModal")?.classList.add("hidden");
+}
+
+function buildAuditQueryParams() {
+  const qs = new URLSearchParams();
+  const s = ($("#auditStartInput")?.value || "").trim();
+  const e = ($("#auditEndInput")?.value || "").trim();
+  const act = $("#auditActionFilter")?.value || "";
+  const actor = $("#auditActorFilter")?.value || "";
+  const kw = ($("#auditSearchInput")?.value || "").trim();
+  if (s) qs.set("start_time", s);
+  if (e) qs.set("end_time", e);
+  if (act && act !== "all") qs.set("action", act);
+  if (actor && actor !== "all") qs.set("actor", actor);
+  if (kw) qs.set("search", kw);
+  return qs;
+}
+
+async function refreshAuditLogs() {
+  try {
+    const qs = buildAuditQueryParams();
+    qs.set("limit", "200");
+    const res = await apiFetch(`/api/audit/logs?${qs.toString()}`);
+    state.audit.data = res;
+    $("#auditTotalTag").textContent = String(res.total ?? (res.items || []).length);
+
+    const actSel = $("#auditActionFilter");
+    if (actSel) {
+      const prev = actSel.value || "all";
+      const opts = [`<option value="all">${escHtml(I18N.t("audit.allActions"))}</option>`];
+      (res.actions || []).forEach((a) => opts.push(`<option value="${escHtml(a)}">${escHtml(a)}</option>`));
+      actSel.innerHTML = opts.join("");
+      actSel.value = Array.from(actSel.options).some((o) => o.value === prev) ? prev : "all";
+    }
+    const actorSel = $("#auditActorFilter");
+    if (actorSel) {
+      const prev = actorSel.value || "all";
+      const opts = [`<option value="all">${escHtml(I18N.t("audit.allActors"))}</option>`];
+      (res.actors || []).forEach((u) => opts.push(`<option value="${escHtml(u)}">${escHtml(u)}</option>`));
+      actorSel.innerHTML = opts.join("");
+      actorSel.value = Array.from(actorSel.options).some((o) => o.value === prev) ? prev : "all";
+    }
+    renderAuditTable(res.items || []);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderAuditTable(items) {
+  const tbody = $("#auditTableBody");
+  if (!items.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">${escHtml(I18N.t("audit.empty"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = items
+    .map((it) => {
+      const stCls = it.status === "ok" ? "badge-ok" : "badge-danger";
+      const targetTxt = it.target_name || (it.target_id ? `${it.target_type}#${it.target_id}` : it.target_type || "—");
+      const detailTxt = it.detail && Object.keys(it.detail).length ? JSON.stringify(it.detail) : "—";
+      return `
+        <tr>
+          <td class="col-time mono">${escHtml(fmtTimeShort(it.created_at))}</td>
+          <td class="col-app mono">${escHtml(it.actor)}</td>
+          <td class="col-role"><span class="badge ${it.role === "engineer" ? "badge-ok" : "badge-warn"}">${escHtml(it.role)}</span></td>
+          <td class="col-code mono">${escHtml(it.action)}</td>
+          <td class="col-name" title="${escHtml(targetTxt)}">${escHtml(targetTxt)}</td>
+          <td class="col-st"><span class="badge ${stCls}">${escHtml(it.status)}</span></td>
+          <td class="col-app mono">${escHtml(it.client_ip || "—")}</td>
+          <td class="audit-detail-cell mono" title="${escHtml(detailTxt)}">${escHtml(detailTxt)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function exportAuditReport(format) {
+  const qs = buildAuditQueryParams();
+  qs.set("format", format === "json" ? "json" : "csv");
+  window.open(`/api/audit/export?${qs.toString()}`, "_blank");
+}
+
+/* ---------------- 7. 消息总线直连 (MQTT / Redis / Kafka) ---------------- */
+
+function switchBusProtocolForm(proto) {
+  const p = proto === "redis" || proto === "kafka" ? proto : "mqtt";
+  $("#busCfgMqtt")?.classList.toggle("hidden", p !== "mqtt");
+  $("#busCfgRedis")?.classList.toggle("hidden", p !== "redis");
+  $("#busCfgKafka")?.classList.toggle("hidden", p !== "kafka");
+
+  const drivers = state.bus.status?.drivers || {};
+  const drv = drivers[p];
+  const drvBadge = $("#busDriverBadge");
+  if (drvBadge && drv) {
+    drvBadge.textContent = drv.installed
+      ? `${p.toUpperCase()} ${I18N.t("bus.driverOk")}`
+      : `${p.toUpperCase()} ${I18N.t("bus.driverMissing")} (${drv.install_hint})`;
+    drvBadge.className = `badge ${drv.installed ? "badge-ok" : "badge-warn"}`;
+  }
+}
+
+function renderBusStatus(bus) {
+  if (!bus) return;
+  state.bus.status = bus;
+  const cfg = bus.config || {};
+  const proto = cfg.protocol || "mqtt";
+  const protoSel = $("#busProtocolSelect");
+  if (protoSel && document.activeElement !== protoSel) protoSel.value = proto;
+  if ($("#chkBusAutoStart")) $("#chkBusAutoStart").checked = Boolean(cfg.auto_start);
+  if ($("#chkBusCascade")) $("#chkBusCascade").checked = Boolean(cfg.cascade ?? true);
+  if ($("#chkBusWriteBack")) $("#chkBusWriteBack").checked = canEdit() && Boolean(cfg.write_back ?? true);
+
+  // 填充各协议参数（不打断正在输入的焦点框）
+  const setVal = (sel, val) => {
+    const el = $(sel);
+    if (el && document.activeElement !== el) el.value = val ?? "";
+  };
+  const m = cfg.mqtt || {};
+  setVal("#busMqttHost", m.host || "127.0.0.1");
+  setVal("#busMqttPort", m.port ?? 1883);
+  setVal("#busMqttTopic", m.topic || "formula/events/#");
+  setVal("#busMqttClientId", m.client_id || "formula-studio-sub");
+  setVal("#busMqttUser", m.username || "");
+  setVal("#busMqttPass", m.password || "");
+  setVal("#busMqttQos", String(m.qos ?? 0));
+
+  const r = cfg.redis || {};
+  setVal("#busRedisHost", r.host || "127.0.0.1");
+  setVal("#busRedisPort", r.port ?? 6379);
+  setVal("#busRedisDb", r.db ?? 0);
+  setVal("#busRedisChannel", r.channel || "formula:events");
+  setVal("#busRedisPass", r.password || "");
+
+  const k = cfg.kafka || {};
+  setVal("#busKafkaServers", k.bootstrap_servers || "127.0.0.1:9092");
+  setVal("#busKafkaTopic", k.topic || "formula-events");
+  setVal("#busKafkaGroup", k.group_id || "formula-studio-group");
+
+  switchBusProtocolForm(protoSel ? protoSel.value : proto);
+
+  const connBadge = $("#busConnBadge");
+  if (connBadge) {
+    if (bus.connected) {
+      connBadge.textContent = I18N.t("bus.connected");
+      connBadge.className = "badge badge-ok";
+    } else if (bus.running) {
+      connBadge.textContent = I18N.t("bus.running");
+      connBadge.className = "badge badge-warn";
+    } else {
+      connBadge.textContent = I18N.t("bus.stopped");
+      connBadge.className = "badge badge-muted";
+    }
+  }
+  const toggleBtn = $("#btnToggleBusRun");
+  if (toggleBtn) {
+    toggleBtn.textContent = I18N.t(bus.running ? "bus.stop" : "bus.start");
+    toggleBtn.classList.toggle("btn-danger-ghost", Boolean(bus.running));
+    toggleBtn.classList.toggle("btn-primary", !bus.running);
+  }
+  const statsEl = $("#busStatsBar");
+  if (statsEl) {
+    const parts = [
+      `RX ${bus.received_count ?? 0}`,
+      `Triggered ${bus.triggered_count ?? 0}`,
+      `Err ${bus.error_count ?? 0}`,
+      `Last ${bus.last_message_at ? fmtTimeShort(bus.last_message_at) : "—"}`,
+    ];
+    if (bus.last_error) parts.push(`Error: ${bus.last_error}`);
+    statsEl.textContent = parts.join(" · ");
+    statsEl.classList.toggle("is-err", Boolean(bus.last_error));
+  }
+}
+
+function collectBusConfigPayload() {
+  return {
+    protocol: $("#busProtocolSelect")?.value || "mqtt",
+    auto_start: Boolean($("#chkBusAutoStart")?.checked),
+    cascade: Boolean($("#chkBusCascade")?.checked),
+    write_back: Boolean($("#chkBusWriteBack")?.checked),
+    mqtt: {
+      host: ($("#busMqttHost")?.value || "127.0.0.1").trim(),
+      port: Number($("#busMqttPort")?.value || 1883),
+      topic: ($("#busMqttTopic")?.value || "formula/events/#").trim(),
+      client_id: ($("#busMqttClientId")?.value || "formula-studio-sub").trim(),
+      username: $("#busMqttUser")?.value || "",
+      password: $("#busMqttPass")?.value || "",
+      qos: Number($("#busMqttQos")?.value || 0),
+    },
+    redis: {
+      host: ($("#busRedisHost")?.value || "127.0.0.1").trim(),
+      port: Number($("#busRedisPort")?.value || 6379),
+      db: Number($("#busRedisDb")?.value || 0),
+      channel: ($("#busRedisChannel")?.value || "formula:events").trim(),
+      password: $("#busRedisPass")?.value || "",
+    },
+    kafka: {
+      bootstrap_servers: ($("#busKafkaServers")?.value || "127.0.0.1:9092").trim(),
+      topic: ($("#busKafkaTopic")?.value || "formula-events").trim(),
+      group_id: ($("#busKafkaGroup")?.value || "formula-studio-group").trim(),
+    },
+  };
+}
+
+async function saveBusConfig() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/events/bus/config", {
+      method: "PUT",
+      body: JSON.stringify(collectBusConfigPayload()),
+    });
+    renderBusStatus(res);
+    toast(I18N.t("bus.configSaved"), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function toggleBusRun() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const running = Boolean(state.bus.status?.running);
+  try {
+    if (!running) {
+      await apiFetch("/api/events/bus/config", {
+        method: "PUT",
+        body: JSON.stringify(collectBusConfigPayload()),
+      });
+      const proto = $("#busProtocolSelect")?.value || "mqtt";
+      const res = await apiFetch("/api/events/bus/start", {
+        method: "POST",
+        body: JSON.stringify({ protocol: proto }),
+      });
+      renderBusStatus(res);
+      toast(I18N.t("bus.started", { proto: proto.toUpperCase() }), "ok");
+    } else {
+      const res = await apiFetch("/api/events/bus/stop", { method: "POST" });
+      renderBusStatus(res);
+      toast(I18N.t("bus.stoppedToast"), "info");
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function fillBusSamplePayload() {
+  const watched = state.events.data?.watched_bindings || [];
+  let sample;
+  if (watched.length) {
+    const b = watched[0];
+    sample = {
+      db_path: b.db_path,
+      table_name: b.table_name,
+      column_name: b.column_name,
+      cascade: true,
+    };
+  } else {
+    const first = (state.formulas || []).find((f) => f.enabled) || state.formulas[0];
+    sample = first
+      ? { formula_codes: [first.code], cascade: true }
+      : { db_path: "realtime/scada/analog.db", table_name: "meas_analog", column_name: "value" };
+  }
+  const ta = $("#busSimPayload");
+  if (ta) ta.value = JSON.stringify(sample, null, 2);
+}
+
+async function simulateBusMessage() {
+  const raw = ($("#busSimPayload")?.value || "").trim();
+  if (!raw) {
+    fillBusSamplePayload();
+  }
+  const text = ($("#busSimPayload")?.value || "").trim();
+  const proto = $("#busProtocolSelect")?.value || "mqtt";
+  const writeBack = canEdit() && Boolean($("#chkBusWriteBack")?.checked);
+  try {
+    const res = await apiFetch("/api/events/bus/simulate", {
+      method: "POST",
+      body: JSON.stringify({ payload: text, protocol: proto, write_back: writeBack }),
+    });
+    if (res.bus) renderBusStatus(res.bus);
+    toast(
+      I18N.t("bus.simSent", { total: res.total, ok: res.succeeded, w: res.written }),
+      res.failed > 0 ? "warn" : "ok"
+    );
+    await refreshEventsModal();
+    if (state.view === "monitor") await refreshMonitor();
+    else if (state.view === "dashboard") await refreshDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
 function bindAdvancedFeatureEvents() {
   // 角色权限与只读值班锁
   $("#btnAuthRole")?.addEventListener("click", openAuthModal);
@@ -6464,7 +7050,7 @@ function bindAdvancedFeatureEvents() {
     selectFormula(fid, true);
   });
 
-  // 事件触发驱动与测点变位监听
+  // 事件触发驱动、测点变位监听与消息总线直连
   $("#btnOpenEvents")?.addEventListener("click", openEventsModal);
   $("#dashEnvWatchBtn")?.addEventListener("click", openEventsModal);
   $("#btnCloseEvents")?.addEventListener("click", closeEventsModal);
@@ -6474,11 +7060,53 @@ function bindAdvancedFeatureEvents() {
   $$("[data-event-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchEventTab(btn.dataset.eventTab));
   });
+  $("#busProtocolSelect")?.addEventListener("change", (e) => switchBusProtocolForm(e.target.value));
+  $("#btnSaveBusConfig")?.addEventListener("click", saveBusConfig);
+  $("#btnToggleBusRun")?.addEventListener("click", toggleBusRun);
+  $("#btnBusFillSample")?.addEventListener("click", fillBusSamplePayload);
+  $("#btnBusSimulate")?.addEventListener("click", simulateBusMessage);
+
+  // 常用公式模板库
+  let tplSearchTimer = null;
+  $("#btnOpenTemplates")?.addEventListener("click", openTemplatesModal);
+  $("#btnCloseTemplates")?.addEventListener("click", closeTemplatesModal);
+  $("#tplCategoryFilter")?.addEventListener("change", refreshTemplatesModal);
+  $("#tplSearchInput")?.addEventListener("input", () => {
+    clearTimeout(tplSearchTimer);
+    tplSearchTimer = setTimeout(refreshTemplatesModal, 180);
+  });
+  $("#tplList")?.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-tpl-id]");
+    if (item) selectTemplate(Number(item.dataset.tplId));
+  });
+  $("#btnFillDraftTemplate")?.addEventListener("click", fillCurrentDraftFromTemplate);
+  $("#btnApplyNewTemplate")?.addEventListener("click", applyTemplateAsNewFormula);
+  $("#btnDeleteTemplate")?.addEventListener("click", deleteSelectedTemplate);
+  $("#btnSaveAsTemplate")?.addEventListener("click", openSaveTemplateModal);
+  $("#btnCloseSaveTpl")?.addEventListener("click", closeSaveTemplateModal);
+  $("#btnCancelSaveTpl")?.addEventListener("click", closeSaveTemplateModal);
+  $("#btnConfirmSaveTpl")?.addEventListener("click", confirmSaveCurrentAsTemplate);
+
+  // 操作审计日志与报表导出
+  $("#btnOpenAudit")?.addEventListener("click", openAuditModal);
+  $("#btnCloseAudit")?.addEventListener("click", closeAuditModal);
+  $("#btnRefreshAudit")?.addEventListener("click", refreshAuditLogs);
+  $("#btnQueryAudit")?.addEventListener("click", refreshAuditLogs);
+  $("#auditActionFilter")?.addEventListener("change", refreshAuditLogs);
+  $("#auditActorFilter")?.addEventListener("change", refreshAuditLogs);
+  $("#auditSearchInput")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") refreshAuditLogs();
+  });
+  $("#btnExportAuditCsv")?.addEventListener("click", () => exportAuditReport("csv"));
+  $("#btnExportAuditJson")?.addEventListener("click", () => exportAuditReport("json"));
 
   // ESC 快速关闭新弹窗
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (!$("#versionsModal")?.classList.contains("hidden")) closeVersionsModal();
+    if (!$("#saveTemplateModal")?.classList.contains("hidden")) closeSaveTemplateModal();
+    else if (!$("#templatesModal")?.classList.contains("hidden")) closeTemplatesModal();
+    else if (!$("#auditModal")?.classList.contains("hidden")) closeAuditModal();
+    else if (!$("#versionsModal")?.classList.contains("hidden")) closeVersionsModal();
     else if (!$("#perfModal")?.classList.contains("hidden")) closePerfModal();
     else if (!$("#eventsModal")?.classList.contains("hidden")) closeEventsModal();
     else if (!$("#authModal")?.classList.contains("hidden")) closeAuthModal();
