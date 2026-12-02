@@ -88,6 +88,32 @@ const state = {
 
   // 高危确认弹窗回调
   confirmCb: null,
+
+  // 角色权限、版本对比、性能排行与事件触发状态
+  auth: {
+    authenticated: false,
+    username: "engineer",
+    role: "engineer",
+    display_name: "系统工程师",
+    can_edit: true,
+    auth_mode: "optional",
+    locked: false,
+  },
+  versions: {
+    formulaId: null,
+    items: [],
+    selectedVersionId: null,
+    diff: null,
+  },
+  perf: {
+    thresholdMs: 50,
+    sortBy: "p95_ms",
+    data: null,
+  },
+  events: {
+    tab: "recent", // recent | watched
+    data: null,
+  },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -110,6 +136,9 @@ async function apiFetch(url, options = {}) {
   }
   if (!resp.ok) {
     const msg = (data && (data.detail || data.message)) || `HTTP ${resp.status}`;
+    if (resp.status === 403 && url !== "/api/auth/me") {
+      refreshAuthSession().catch(() => {});
+    }
     throw new Error(msg);
   }
   return data;
@@ -443,6 +472,7 @@ function applyLanguage(lang) {
   if (state.dashboardData) renderDashboard(state.dashboardData);
   updateSchedulerUi(state.monitorData.scheduler || state.meta.scheduler);
   updateFilterBadges();
+  applyAuthState(state.auth);
   drawTrendChart();
   requestAnimationFrame(() => syncSideNavIndicator(true));
 }
@@ -559,6 +589,12 @@ function renderDashboard(data) {
   $("#dashKpiWritten").textContent = String(s.written ?? 0);
   $("#dashKpiAvgMs").textContent = fmtNum(s.avg_duration_ms ?? 0, 2);
   $("#dashKpiCycles").textContent = String(sched.cycle_count ?? 0);
+  const slowCnt = Number(s.slow_formulas ?? 0);
+  const slowBadge = $("#perfSlowBadge");
+  if (slowBadge) {
+    slowBadge.textContent = String(slowCnt);
+    slowBadge.classList.toggle("hidden", slowCnt <= 0);
+  }
 
   // 2. 舞台右上角环境微标
   $("#dashEnvDbs").textContent = String(s.db_total ?? 0);
@@ -566,6 +602,13 @@ function renderDashboard(data) {
   const alerts = Number(s.dep_alerts ?? 0);
   $("#dashEnvAlerts").textContent = String(alerts);
   $("#dashEnvAlertBtn").classList.toggle("has-alert", alerts > 0);
+  const slowCntEnv = Number(s.slow_formulas ?? 0);
+  const slowEnvEl = $("#dashEnvSlow");
+  if (slowEnvEl) slowEnvEl.textContent = String(slowCntEnv);
+  $("#dashEnvSlowBtn")?.classList.toggle("has-alert", slowCntEnv > 0);
+  const watchedPts = Number((sched.event_watch && sched.event_watch.watched_points) ?? 0);
+  const watchEnvEl = $("#dashEnvWatch");
+  if (watchEnvEl) watchEnvEl.textContent = String(watchedPts);
 
   // 3. 中央八角计算引擎 HUD
   $("#dashHudPct").textContent = healthText;
@@ -856,8 +899,14 @@ async function loadMeta() {
   const badge = $("#dbPathBadge");
   badge.textContent = state.meta.formula_db;
   badge.title = `${state.meta.formula_db}\nWorkspace: ${state.meta.workspace_root}`;
+  if (meta.slow_threshold_ms !== undefined && meta.slow_threshold_ms !== null) {
+    state.perf.thresholdMs = Number(meta.slow_threshold_ms) || 50;
+    const thrInp = $("#perfThresholdInput");
+    if (thrInp) thrInp.value = String(state.perf.thresholdMs);
+  }
   renderAppFilters();
   updateSchedulerUi(state.meta.scheduler);
+  if (meta.auth) applyAuthState(meta.auth);
 }
 
 function updateSchedulerUi(sched) {
@@ -866,6 +915,18 @@ function updateSchedulerUi(sched) {
   $("#schedDotTop").classList.toggle("is-running", running);
   $("#schedLabelTop").textContent = I18N.t(running ? "sched.running" : "sched.stopped");
   $("#kpiCycles").textContent = String(sched.cycle_count ?? 0);
+
+  const ew = sched.event_watch || {};
+  const ewDot = $("#eventWatchDot");
+  if (ewDot) ewDot.classList.toggle("hidden", !ew.active);
+  const modalDot = $("#eventWatchModalDot");
+  const modalLbl = $("#eventWatchModalLabel");
+  if (modalDot) modalDot.classList.toggle("is-running", Boolean(ew.enabled));
+  if (modalLbl) modalLbl.textContent = I18N.t(ew.enabled ? "events.watchOn" : "events.watchOff");
+  const tag = $("#eventsWatchTag");
+  if (tag) {
+    tag.textContent = `${ew.watched_formulas ?? 0}F · ${ew.watched_points ?? 0}P · #${ew.trigger_count ?? 0}`;
+  }
 }
 
 function updateKpiStrip(summary, sched) {
@@ -879,6 +940,16 @@ function updateKpiStrip(summary, sched) {
     $("#kpiIdle").textContent = String(summary.idle ?? 0);
     $("#kpiAvgMs").textContent = fmtNum(summary.avg_duration_ms ?? 0, 2);
     $("#kpiLastRun").textContent = fmtTimeShort(summary.last_run_at);
+
+    const slowCnt = Number(summary.slow_formulas ?? 0);
+    const slowBadge = $("#perfSlowBadge");
+    if (slowBadge) {
+      slowBadge.textContent = String(slowCnt);
+      slowBadge.classList.toggle("hidden", slowCnt <= 0);
+    }
+    if (summary.slow_threshold_ms !== undefined && summary.slow_threshold_ms !== null) {
+      state.perf.thresholdMs = Number(summary.slow_threshold_ms) || 50;
+    }
   }
   if (sched) updateSchedulerUi(sched);
 }
@@ -906,6 +977,7 @@ async function refreshDefinitionsData(keepSelection = true) {
   } else {
     selectFirstVisibleFormula();
   }
+  applyReadonlyGuards();
 }
 
 function selectFirstVisibleFormula() {
@@ -1121,7 +1193,7 @@ function renderFormulaList() {
               <option value="2" ${f.update_type === 2 ? "selected" : ""}>${escHtml(I18N.t("upd.trigger"))}</option>
             </select>
           </td>
-          <td class="col-period cell-edit"><input type="number" class="num" min="1" data-inline="update_time" data-fid="${f.id}" value="${f.update_time}" /></td>
+          <td class="col-period cell-edit"><input type="number" class="num ${f.update_type !== 1 ? "is-dim" : ""}" min="1" data-inline="update_time" data-fid="${f.id}" value="${f.update_time}" /></td>
           <td class="col-order cell-edit"><input type="number" class="num" data-inline="compute_order" data-fid="${f.id}" value="${f.compute_order}" /></td>
           <td class="col-expr mono" title="${escHtml(f.formula_string)}">${escHtml(f.formula_string)}</td>
           <td class="col-ops num">${f.val_num}</td>
@@ -1131,6 +1203,7 @@ function renderFormulaList() {
       `;
     })
     .join("");
+  applyReadonlyGuards();
 }
 
 /* ---------------- 下区公式编辑器与操作数绑定 ---------------- */
@@ -1360,6 +1433,7 @@ function renderEditor() {
   renderVarChips();
   renderOperandsTable();
   syncCodeEditorView();
+  applyReadonlyGuards();
 }
 
 /* ---------------- 通用限高可分级折叠浮层选择器（Cell Popover） ---------------- */
@@ -2621,21 +2695,28 @@ function renderMonitorTable() {
       if (curEpoch) state.prevMonRunEpochs[f.id] = curEpoch;
       const flashCls = shouldFlash ? "flash-write" : "";
 
+      const isSlow = Boolean(rt.is_slow);
+      const msTitle =
+        rt.p95_ms !== null && rt.p95_ms !== undefined
+          ? `P95: ${fmtNum(rt.p95_ms, 2)} ms · Max: ${fmtNum(rt.max_ms, 2)} ms`
+          : "";
+      const roAttr = state.auth && !state.auth.can_edit ? "disabled" : "";
+
       return `
         <tr data-mon-fid="${f.id}" class="${sel ? "is-selected" : ""}">
           <td class="col-st">${statusBadgeHtml(rt.status || "idle")}</td>
           <td class="col-code mono" title="${escHtml(f.code)}">${escHtml(f.code)}</td>
           <td class="col-name" title="${escHtml(f.name)}">${escHtml(f.name)}</td>
           <td class="col-app">${escHtml(f.target_app)}</td>
-          <td class="col-period num">${f.update_type === 1 ? f.update_time : "—"}</td>
+          <td class="col-period num">${f.update_type === 1 ? f.update_time : f.update_type === 2 ? `<span class="badge badge-ok">${escHtml(I18N.t("upd.trigger"))}</span>` : "—"}</td>
           <td class="col-num num">${fmtNum(rt.prev_output, 3)}</td>
           <td class="col-num num ${flashCls}"><strong>${fmtNum(rt.output_value, 3)}</strong></td>
           <td class="col-num num ${deltaCls} ${flashCls}">${deltaTxt}</td>
-          <td class="col-ms num">${rt.duration_ms !== null && rt.duration_ms !== undefined ? fmtNum(rt.duration_ms, 2) : "—"}</td>
+          <td class="col-ms num ${isSlow ? "text-slow" : ""}" title="${escHtml(msTitle)}">${rt.duration_ms !== null && rt.duration_ms !== undefined ? fmtNum(rt.duration_ms, 2) : "—"}</td>
           <td class="col-time num">${fmtTimeShort(rt.last_run_at)}</td>
           <td class="col-act">
             <div class="row-inline-actions">
-              <button type="button" class="mini-btn" data-mon-calc="${f.id}" title="${escHtml(I18N.t("action.calcWrite"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+              <button type="button" class="mini-btn" data-mon-calc="${f.id}" ${roAttr} title="${escHtml(I18N.t("action.calcWrite"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
               <button type="button" class="mini-btn" data-mon-edit="${f.id}" title="${escHtml(I18N.t("action.edit"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
             </div>
           </td>
@@ -5716,6 +5797,694 @@ function initSplitters() {
   }
 }
 
+/* ---------------- 1. 角色权限与只读值班锁 ---------------- */
+
+function canEdit() {
+  return Boolean(state.auth && state.auth.can_edit);
+}
+
+function applyReadonlyGuards() {
+  const ro = !canEdit();
+  document.body.classList.toggle("is-readonly", ro);
+
+  const writeBtnIds = [
+    "#btnToggleSchedTop",
+    "#btnCalcAllTop",
+    "#btnNewType",
+    "#btnAddFormula",
+    "#btnCopyFormula",
+    "#btnBatchEnable",
+    "#btnBatchDisable",
+    "#btnDeleteFormula",
+    "#btnImport",
+    "#btnSaveFormula",
+    "#btnCalcSelected",
+    "#btnExtractVars",
+    "#btnCloneOperand",
+    "#btnAddOperand",
+    "#btnClearHistory",
+    "#btnMonCalc",
+    "#btnHeroCalcAll",
+    "#btnSavePerfThreshold",
+    "#btnToggleEventWatch",
+  ];
+  writeBtnIds.forEach((sel) => {
+    const el = $(sel);
+    if (el) el.disabled = ro;
+  });
+
+  // 公式定义主表与变量绑定表中的内嵌编辑控件随只读态锁定
+  $$("#formulaListBody input, #formulaListBody select, #operandsBody input, #operandsBody select, #operandsBody button, #typeTreeContainer .tree-op-btn").forEach(
+    (el) => {
+      if (el.classList.contains("vec-trigger")) return;
+      el.disabled = ro;
+    }
+  );
+  const exprInp = $("#formulaExprInput");
+  if (exprInp) exprInp.readOnly = ro;
+  const syncChk = $("#chkSyncQualTime");
+  if (syncChk) syncChk.disabled = ro;
+  const rbBtn = $("#btnRollbackVersion");
+  if (rbBtn && ro) rbBtn.disabled = true;
+
+  // 触发事件弹窗中只读态自动取消写回勾选并锁住（允许只读模拟）
+  const evWb = $("#chkEventWriteBack");
+  if (evWb) {
+    if (ro) evWb.checked = false;
+    evWb.disabled = ro;
+  }
+}
+
+function applyAuthState(session) {
+  if (session && typeof session === "object") {
+    state.auth = { ...state.auth, ...session };
+  }
+  const editable = canEdit();
+  const btn = $("#btnAuthRole");
+  const lbl = $("#authRoleLabel");
+  const ico = $("#authRoleIcon");
+  if (btn) btn.classList.toggle("is-viewer", !editable);
+  if (lbl) lbl.textContent = I18N.t(editable ? "auth.roleEngineer" : "auth.roleViewer");
+  if (ico) {
+    ico.innerHTML = editable
+      ? '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>'
+      : '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>';
+  }
+
+  // 同步认证弹窗内部状态
+  const badge = $("#authModalRoleBadge");
+  if (badge) {
+    badge.textContent = I18N.t(editable ? "auth.roleEngineer" : "auth.roleViewer");
+    badge.className = `badge ${editable ? "badge-ok" : "badge-warn"}`;
+  }
+  const userEl = $("#authCurrentUser");
+  if (userEl) {
+    userEl.textContent = `${state.auth.display_name || state.auth.username} (${state.auth.username})`;
+  }
+  $("#authEngineerPane")?.classList.toggle("hidden", !editable);
+  $("#authLoginForm")?.classList.toggle("hidden", editable);
+
+  applyReadonlyGuards();
+}
+
+async function refreshAuthSession() {
+  const me = await apiFetch("/api/auth/me");
+  applyAuthState(me);
+  return me;
+}
+
+function openAuthModal() {
+  applyAuthState(state.auth);
+  $("#authModal")?.classList.remove("hidden");
+  if (!canEdit()) {
+    const pwd = $("#authPasswordInput");
+    if (pwd) {
+      pwd.value = "";
+      setTimeout(() => pwd.focus(), 40);
+    }
+  }
+}
+
+function closeAuthModal() {
+  $("#authModal")?.classList.add("hidden");
+}
+
+async function lockToViewerMode() {
+  try {
+    const res = await apiFetch("/api/auth/lock-viewer", { method: "POST" });
+    applyAuthState(res);
+    renderMonitorTable();
+    closeAuthModal();
+    toast(I18N.t("auth.lockedToast"), "info");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function submitAuthLogin(e) {
+  if (e) e.preventDefault();
+  const username = $("#authUsernameSelect")?.value || "engineer";
+  const password = $("#authPasswordInput")?.value || "";
+  try {
+    const res = await apiFetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+    applyAuthState(res);
+    renderMonitorTable();
+    closeAuthModal();
+    toast(
+      I18N.t("auth.unlockedToast", {
+        name: res.display_name || res.username,
+        role: I18N.t(res.can_edit ? "auth.roleEngineer" : "auth.roleViewer"),
+      }),
+      "ok"
+    );
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function submitChangePassword() {
+  const old_password = $("#authOldPwd")?.value || "";
+  const new_password = $("#authNewPwd")?.value || "";
+  try {
+    await apiFetch("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        username: state.auth.username || "engineer",
+        old_password,
+        new_password,
+      }),
+    });
+    if ($("#authOldPwd")) $("#authOldPwd").value = "";
+    if ($("#authNewPwd")) $("#authNewPwd").value = "";
+    toast(I18N.t("auth.pwdChanged"), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+/* ---------------- 2. 公式版本历史、代码对比与一键回滚 ---------------- */
+
+function versionActionLabel(action) {
+  const map = {
+    create: "versions.actionCreate",
+    update: "versions.actionUpdate",
+    rollback: "versions.actionRollback",
+    baseline: "versions.actionBaseline",
+  };
+  return I18N.t(map[action] || "versions.actionUpdate");
+}
+
+async function openVersionsModal(explicitFormulaId = null) {
+  const fid = explicitFormulaId || state.selectedFormulaId || (state.draft && state.draft.id);
+  if (!fid) {
+    toast(I18N.t("versions.selectFormula"), "warn");
+    return;
+  }
+  const f =
+    state.formulas.find((x) => x.id === fid) ||
+    (state.monitorData.formulas || []).find((x) => x.id === fid) ||
+    state.draft;
+  state.versions.formulaId = fid;
+  $("#versionsFormulaTag").textContent = f ? `${f.code} · ${f.name}` : `#${fid}`;
+  $("#versionsModal").classList.remove("hidden");
+  await refreshVersionsList();
+}
+
+function closeVersionsModal() {
+  $("#versionsModal")?.classList.add("hidden");
+}
+
+async function refreshVersionsList() {
+  const fid = state.versions.formulaId;
+  if (!fid) return;
+  try {
+    const res = await apiFetch(`/api/formulas/${fid}/versions?limit=60`);
+    const items = res.items || [];
+    state.versions.items = items;
+    $("#versionsCountTag").textContent = String(items.length);
+    renderVersionsList();
+    // 默认选中倒数第二版（若存在）以便一眼看到最近改动，否则选中最新版
+    const target = items.length >= 2 ? items[1] : items[0];
+    if (target) {
+      await selectFormulaVersion(target.version_id);
+    } else {
+      $("#versionsCodeDiff").innerHTML = `<div class="diff-empty">—</div>`;
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderVersionsList() {
+  const box = $("#versionsList");
+  const items = state.versions.items || [];
+  if (!items.length) {
+    box.innerHTML = `<div class="diff-empty">—</div>`;
+    return;
+  }
+  box.innerHTML = items
+    .map((v) => {
+      const active = v.version_id === state.versions.selectedVersionId;
+      const actCls =
+        v.action === "rollback"
+          ? "badge-warn"
+          : v.action === "create"
+          ? "badge-ok"
+          : "badge-idle";
+      return `
+        <button type="button" class="version-item ${active ? "is-active" : ""}" data-ver-id="${v.version_id}">
+          <div class="version-item-top">
+            <span class="version-item-no mono">v${v.version_no}</span>
+            <span class="badge ${actCls}">${escHtml(versionActionLabel(v.action))}</span>
+          </div>
+          <div class="version-item-summary" title="${escHtml(v.summary || "")}">${escHtml(v.summary || "—")}</div>
+          <div class="version-item-meta mono">
+            <span>${escHtml(v.author || "engineer")}</span>
+            <span>${escHtml(fmtTimeShort(v.created_at))}</span>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+}
+
+async function selectFormulaVersion(versionId) {
+  const fid = state.versions.formulaId;
+  if (!fid) return;
+  state.versions.selectedVersionId = versionId;
+  renderVersionsList();
+  try {
+    const diff = await apiFetch(
+      `/api/formulas/${fid}/versions/diff?from_version_id=${versionId}`
+    );
+    state.versions.diff = diff;
+    renderVersionDiff(diff);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderVersionDiff(diff) {
+  $("#versionsDiffTitle").textContent = `${diff.from_label} → ${diff.to_label}`;
+  $("#versionsDiffStats").textContent = `+${diff.added_lines} / -${diff.removed_lines}`;
+
+  const rbBtn = $("#btnRollbackVersion");
+  if (rbBtn) {
+    rbBtn.disabled = !canEdit() || !diff.has_changes;
+  }
+
+  const metaBox = $("#versionsMetaDiff");
+  const chips = [];
+  (diff.meta_changes || []).forEach((m) => {
+    chips.push(
+      `<span class="meta-diff-chip">${escHtml(m.label)}: <code>${escHtml(m.before)}</code> → <code>${escHtml(m.after)}</code></span>`
+    );
+  });
+  (diff.operand_changes || []).forEach((op) => {
+    chips.push(
+      `<span class="meta-diff-chip">var <code>${escHtml(op.var_name)}</code> (${escHtml(op.change)})</span>`
+    );
+  });
+  metaBox.innerHTML = chips.join("");
+
+  const codeBox = $("#versionsCodeDiff");
+  const lines = diff.code_diff || [];
+  if (!diff.has_changes) {
+    codeBox.innerHTML = `<div class="diff-empty">${escHtml(I18N.t("versions.noDiff"))}</div>`;
+    return;
+  }
+  codeBox.innerHTML = lines
+    .map((ln) => {
+      const cls = ln.type === "add" ? "is-add" : ln.type === "del" ? "is-del" : "";
+      const sign = ln.type === "add" ? "+" : ln.type === "del" ? "-" : " ";
+      return `
+        <div class="diff-line ${cls}">
+          <span class="diff-ln">${ln.old_no ?? ""}</span>
+          <span class="diff-ln">${ln.new_no ?? ""}</span>
+          <span class="diff-sign">${sign}</span>
+          <span>${escHtml(ln.text)}</span>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function triggerRollbackSelectedVersion() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const fid = state.versions.formulaId;
+  const diff = state.versions.diff;
+  if (!fid || !diff || !diff.from_version) return;
+  const ver = diff.from_version;
+  openConfirm(
+    I18N.t("versions.confirmRollback", { code: ver.code, ver: ver.version_no }),
+    async () => {
+      try {
+        const updated = await apiFetch(
+          `/api/formulas/${fid}/versions/${ver.version_id}/rollback`,
+          { method: "POST" }
+        );
+        state.isDirty = false;
+        await refreshDefinitionsData(true);
+        loadFormulaIntoEditor(updated, false);
+        await refreshVersionsList();
+        toast(
+          I18N.t("versions.rolledBack", { code: updated.code, ver: ver.version_no }),
+          "ok"
+        );
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+  );
+}
+
+/* ---------------- 3. 计算性能排行与慢计算告警 ---------------- */
+
+async function openPerfModal() {
+  $("#perfModal")?.classList.remove("hidden");
+  await refreshPerfModal();
+}
+
+function closePerfModal() {
+  $("#perfModal")?.classList.add("hidden");
+}
+
+async function refreshPerfModal() {
+  const sortBy = $("#perfSortSelect")?.value || state.perf.sortBy || "p95_ms";
+  state.perf.sortBy = sortBy;
+  try {
+    const res = await apiFetch(`/api/performance?sort_by=${encodeURIComponent(sortBy)}&limit=200`);
+    state.perf.data = res;
+    const sum = res.summary || {};
+    state.perf.thresholdMs = Number(sum.threshold_ms || 50);
+    const thrInp = $("#perfThresholdInput");
+    if (thrInp && document.activeElement !== thrInp) {
+      thrInp.value = String(state.perf.thresholdMs);
+    }
+    $("#perfSummaryTag").textContent = `Slow ${sum.slow_formulas ?? 0}/${sum.total_formulas ?? 0} · P95 ${fmtNum(sum.global_p95_ms ?? 0, 2)}ms · Max ${fmtNum(sum.global_max_ms ?? 0, 2)}ms`;
+    const slowBadge = $("#perfSlowBadge");
+    if (slowBadge) {
+      slowBadge.textContent = String(sum.slow_formulas ?? 0);
+      slowBadge.classList.toggle("hidden", Number(sum.slow_formulas ?? 0) <= 0);
+    }
+    renderPerfTable(res.items || []);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderPerfTable(items) {
+  const tbody = $("#perfTableBody");
+  if (!items.length) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-cell">—</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = items
+    .map((it) => {
+      const badge = it.is_slow
+        ? `<span class="badge badge-warn">${escHtml(I18N.t("perf.slowBadge"))}</span>`
+        : `<span class="badge badge-ok">${escHtml(I18N.t("perf.normalBadge"))}</span>`;
+      const slowCls = it.is_slow ? "text-slow" : "";
+      return `
+        <tr>
+          <td class="col-st">${badge}</td>
+          <td class="col-code mono">${escHtml(it.code)}</td>
+          <td class="col-name">${escHtml(it.name)}</td>
+          <td class="col-app">${escHtml(it.target_app)}</td>
+          <td class="col-ops num mono">${it.sample_count}</td>
+          <td class="col-ms num mono">${fmtNum(it.avg_ms, 2)}</td>
+          <td class="col-ms num mono ${slowCls}">${fmtNum(it.p95_ms, 2)}</td>
+          <td class="col-ms num mono ${slowCls}">${fmtNum(it.max_ms, 2)}</td>
+          <td class="col-ops num mono ${it.slow_count > 0 ? "text-slow" : ""}">${it.slow_count}</td>
+          <td class="col-ms num mono">${fmtNum(it.slow_rate, 1)}%</td>
+          <td class="col-act">
+            <div class="row-inline-actions">
+              <button type="button" class="mini-btn" data-perf-edit="${it.formula_id}" title="${escHtml(I18N.t("action.edit"))}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function savePerfThreshold() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const raw = Number($("#perfThresholdInput")?.value);
+  if (!Number.isFinite(raw) || raw < 0.5) return;
+  try {
+    const res = await apiFetch("/api/settings/performance", {
+      method: "PUT",
+      body: JSON.stringify({ slow_threshold_ms: raw }),
+    });
+    state.perf.thresholdMs = res.slow_threshold_ms;
+    toast(I18N.t("perf.thresholdSaved", { ms: res.slow_threshold_ms }), "ok");
+    await refreshPerfModal();
+    if (state.view === "monitor") await refreshMonitor();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+/* ---------------- 4. 事件触发驱动与测点变位监听 ---------------- */
+
+async function openEventsModal() {
+  $("#eventsModal")?.classList.remove("hidden");
+  applyReadonlyGuards();
+  await refreshEventsModal();
+}
+
+function closeEventsModal() {
+  $("#eventsModal")?.classList.add("hidden");
+}
+
+function switchEventTab(tab) {
+  state.events.tab = tab === "watched" ? "watched" : "recent";
+  $$("[data-event-tab]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.eventTab === state.events.tab);
+  });
+  $("#eventsRecentWrap")?.classList.toggle("hidden", state.events.tab !== "recent");
+  $("#eventsWatchedWrap")?.classList.toggle("hidden", state.events.tab !== "watched");
+  const data = state.events.data || {};
+  const cnt =
+    state.events.tab === "watched"
+      ? (data.watched_bindings || []).length
+      : (data.items || []).length;
+  $("#eventsCountTag").textContent = String(cnt);
+}
+
+async function refreshEventsModal() {
+  try {
+    const res = await apiFetch("/api/events/recent?limit=60");
+    state.events.data = res;
+    const ew = res.event_watch || {};
+    updateSchedulerUi({ ...(state.meta.scheduler || {}), event_watch: ew });
+    populateEventPresetSelect(res.watched_bindings || []);
+    renderEventsRecentTable(res.items || []);
+    renderEventsWatchedTable(res.watched_bindings || []);
+    switchEventTab(state.events.tab);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function populateEventPresetSelect(watched) {
+  const sel = $("#eventPresetSelect");
+  if (!sel) return;
+  const prev = sel.value;
+  const opts = [];
+  const seen = new Set();
+  watched.forEach((b) => {
+    const val = `pt::${b.db_path}::${b.table_name}::${b.column_name}`;
+    if (seen.has(val)) return;
+    seen.add(val);
+    const shortDb = b.db_path.split("/").pop();
+    opts.push(
+      `<option value="${escHtml(val)}">[DB] ${escHtml(shortDb)} · ${escHtml(b.table_name)}.${escHtml(b.column_name)} (${escHtml(b.code)})</option>`
+    );
+  });
+  (state.formulas || [])
+    .filter((f) => f.enabled)
+    .forEach((f) => {
+      const val = `code::${f.code}`;
+      opts.push(
+        `<option value="${escHtml(val)}">[F] ${escHtml(f.code)} · ${escHtml(f.name)}</option>`
+      );
+    });
+  if (!opts.length) {
+    sel.innerHTML = `<option value="">${escHtml(I18N.t("events.selectTarget"))}</option>`;
+    return;
+  }
+  sel.innerHTML = opts.join("");
+  if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
+    sel.value = prev;
+  }
+}
+
+function renderEventsRecentTable(items) {
+  const tbody = $("#eventsRecentBody");
+  if (!items.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escHtml(I18N.t("events.emptyRecent"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = items
+    .map((ev) => {
+      const srcLabel =
+        ev.source === "db_change" ? I18N.t("events.sourceDb") : I18N.t("events.sourceApi");
+      const srcCls = ev.source === "db_change" ? "badge-ok" : "badge-idle";
+      return `
+        <tr>
+          <td class="col-id mono">#${ev.event_id}</td>
+          <td class="col-time mono">${escHtml(fmtTimeShort(ev.triggered_at))}</td>
+          <td class="col-app"><span class="badge ${srcCls}">${escHtml(srcLabel)}</span></td>
+          <td class="mono">${escHtml((ev.matched_codes || []).join(", ") || "—")}</td>
+          <td class="col-ops num mono">${ev.succeeded}/${ev.failed}/${ev.written}</td>
+          <td class="col-ms num mono">${fmtNum(ev.duration_ms, 2)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function formatRowSelectorBrief(pk) {
+  const norm = normalizeRowSelector(pk);
+  if (norm.mode === "empty") return "[]";
+  if (norm.mode === "all") return "[*]";
+  if (norm.pks.length === 1) {
+    return Object.entries(norm.pks[0])
+      .map(([k, v]) => `${k}=${v}`)
+      .join(",");
+  }
+  return `[${norm.pks.length}]`;
+}
+
+function renderEventsWatchedTable(bindings) {
+  const tbody = $("#eventsWatchedBody");
+  if (!bindings.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escHtml(I18N.t("events.emptyWatched"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = bindings
+    .map((b) => {
+      const pkTxt = formatRowSelectorBrief(b.pk);
+      return `
+        <tr>
+          <td class="col-code mono">${escHtml(b.code)}</td>
+          <td class="col-var mono">${escHtml(b.var_name)}</td>
+          <td class="col-db mono">${escHtml(b.db_path)}</td>
+          <td class="col-tbl mono">${escHtml(b.table_name)}</td>
+          <td class="col-col mono">${escHtml(b.column_name)}</td>
+          <td class="col-pk mono">${escHtml(pkTxt)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function fireManualEvent() {
+  const val = $("#eventPresetSelect")?.value || "";
+  if (!val) return;
+  const cascade = Boolean($("#chkEventCascade")?.checked);
+  const writeBack = canEdit() && Boolean($("#chkEventWriteBack")?.checked);
+  const body = { source: "api_event", cascade, write_back: writeBack };
+  if (val.startsWith("pt::")) {
+    const [, db_path, table_name, column_name] = val.split("::");
+    body.points = [{ db_path, table_name, column_name }];
+  } else if (val.startsWith("code::")) {
+    body.formula_codes = [val.slice(6)];
+  }
+  try {
+    const res = await apiFetch("/api/events/trigger", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    toast(
+      I18N.t("events.firedToast", {
+        total: res.total,
+        ok: res.succeeded,
+        w: res.written,
+      }),
+      res.failed > 0 ? "warn" : "ok"
+    );
+    await refreshEventsModal();
+    if (state.view === "monitor") await refreshMonitor();
+    else if (state.view === "dashboard") await refreshDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function toggleEventWatch() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const curEnabled = Boolean(
+    (state.events.data && state.events.data.event_watch && state.events.data.event_watch.enabled) ||
+      (state.meta.scheduler && state.meta.scheduler.event_watch && state.meta.scheduler.event_watch.enabled)
+  );
+  try {
+    const url = curEnabled ? "/api/events/watch/stop" : "/api/events/watch/start";
+    const sched = await apiFetch(url, { method: "POST" });
+    state.meta.scheduler = sched;
+    updateSchedulerUi(sched);
+    await refreshEventsModal();
+    toast(
+      I18N.t("events.watchToggled", {
+        state: I18N.t(sched.event_watch?.enabled ? "events.watchOn" : "events.watchOff"),
+      }),
+      "ok"
+    );
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function bindAdvancedFeatureEvents() {
+  // 角色权限与只读值班锁
+  $("#btnAuthRole")?.addEventListener("click", openAuthModal);
+  $("#btnCloseAuth")?.addEventListener("click", closeAuthModal);
+  $("#btnLockViewerMode")?.addEventListener("click", lockToViewerMode);
+  $("#authLoginForm")?.addEventListener("submit", submitAuthLogin);
+  $("#btnChangePwd")?.addEventListener("click", submitChangePassword);
+
+  // 版本历史与代码对比回滚
+  $("#btnFormulaVersions")?.addEventListener("click", () => openVersionsModal());
+  $("#btnMonVersions")?.addEventListener("click", () => openVersionsModal(state.monSelectedId));
+  $("#btnCloseVersions")?.addEventListener("click", closeVersionsModal);
+  $("#versionsList")?.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-ver-id]");
+    if (item) selectFormulaVersion(Number(item.dataset.verId));
+  });
+  $("#btnRollbackVersion")?.addEventListener("click", triggerRollbackSelectedVersion);
+
+  // 性能排行与慢告警阈值
+  $("#btnOpenPerf")?.addEventListener("click", openPerfModal);
+  $("#dashEnvSlowBtn")?.addEventListener("click", openPerfModal);
+  $("#kpiAvgMs")?.closest(".kpi-item")?.addEventListener("click", openPerfModal);
+  $("#btnClosePerf")?.addEventListener("click", closePerfModal);
+  $("#btnRefreshPerf")?.addEventListener("click", refreshPerfModal);
+  $("#perfSortSelect")?.addEventListener("change", refreshPerfModal);
+  $("#btnSavePerfThreshold")?.addEventListener("click", savePerfThreshold);
+  $("#perfTableBody")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-perf-edit]");
+    if (!btn) return;
+    const fid = Number(btn.dataset.perfEdit);
+    closePerfModal();
+    if (state.view !== "definitions") switchView("definitions");
+    selectFormula(fid, true);
+  });
+
+  // 事件触发驱动与测点变位监听
+  $("#btnOpenEvents")?.addEventListener("click", openEventsModal);
+  $("#dashEnvWatchBtn")?.addEventListener("click", openEventsModal);
+  $("#btnCloseEvents")?.addEventListener("click", closeEventsModal);
+  $("#btnRefreshEvents")?.addEventListener("click", refreshEventsModal);
+  $("#btnToggleEventWatch")?.addEventListener("click", toggleEventWatch);
+  $("#btnFireEventNow")?.addEventListener("click", fireManualEvent);
+  $$("[data-event-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchEventTab(btn.dataset.eventTab));
+  });
+
+  // ESC 快速关闭新弹窗
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("#versionsModal")?.classList.contains("hidden")) closeVersionsModal();
+    else if (!$("#perfModal")?.classList.contains("hidden")) closePerfModal();
+    else if (!$("#eventsModal")?.classList.contains("hidden")) closeEventsModal();
+    else if (!$("#authModal")?.classList.contains("hidden")) closeAuthModal();
+  });
+}
+
 /* ---------------- 初始化入口 ---------------- */
 
 async function bootstrap() {
@@ -5731,6 +6500,7 @@ async function bootstrap() {
   initHoverSidebar();
   initSplitters();
   bindEvents();
+  bindAdvancedFeatureEvents();
 
   try {
     await loadMeta();

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import difflib
 import json
+import math
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -98,10 +100,43 @@ CREATE TABLE IF NOT EXISTS formula_calc_history (
     FOREIGN KEY (formula_id) REFERENCES sys_formula_define(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS formula_version_history (
+    version_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    formula_id INTEGER NOT NULL,
+    version_no INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    author TEXT NOT NULL DEFAULT 'engineer',
+    action TEXT NOT NULL DEFAULT 'update',
+    summary TEXT NOT NULL DEFAULT '',
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    formula_string TEXT NOT NULL,
+    operands_json TEXT NOT NULL DEFAULT '[]',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    FOREIGN KEY (formula_id) REFERENCES sys_formula_define(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS sys_auth_user (
+    username TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK(role IN ('viewer', 'engineer')),
+    display_name TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sys_formula_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_formula_define_type ON sys_formula_define(formula_type, compute_order, id);
 CREATE INDEX IF NOT EXISTS idx_formula_define_app ON sys_formula_define(target_app, enabled, compute_order);
 CREATE INDEX IF NOT EXISTS idx_formula_history_fid_time ON formula_calc_history(formula_id, epoch_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_formula_history_time ON formula_calc_history(epoch_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_formula_version_fid_no ON formula_version_history(formula_id, version_no DESC);
 """
 
 
@@ -743,6 +778,30 @@ class FormulaStore:
                 )
                 fid = int(cur.lastrowid)
                 self._replace_operands_tx(conn, fid, operands)
+                meta_snap = {
+                    "target_app": target_app,
+                    "formula_type": formula_type,
+                    "update_type": update_type,
+                    "update_time": update_time,
+                    "trigger_time": trigger_time,
+                    "compute_order": compute_order,
+                    "enabled": bool(enabled),
+                    "sync_qual_time": bool(sync_qual_time),
+                    "description": description,
+                }
+                self._insert_version_tx(
+                    conn,
+                    formula_id=fid,
+                    code=code,
+                    name=name,
+                    formula_string=formula_string,
+                    operands=operands,
+                    meta=meta_snap,
+                    author=str(payload.get("_author") or "engineer"),
+                    action="create",
+                    summary=str(payload.get("_version_summary") or "创建公式"),
+                    created_at=now,
+                )
             created = self.get_formula(fid)
             assert created is not None
             return created
@@ -806,9 +865,58 @@ class FormulaStore:
         val_num = len(operands)
 
         now = _now_iso()
+        author = str(payload.get("_author") or "engineer")
+        version_action = str(payload.get("_version_action") or "update")
+        custom_summary = str(payload.get("_version_summary") or "")
+        old_meta = {
+            "target_app": existing["target_app"],
+            "formula_type": existing["formula_type"],
+            "update_type": existing["update_type"],
+            "update_time": existing["update_time"],
+            "trigger_time": existing["trigger_time"],
+            "compute_order": existing["compute_order"],
+            "enabled": bool(existing["enabled"]),
+            "sync_qual_time": bool(existing["sync_qual_time"]),
+            "description": existing["description"],
+        }
+        new_meta = {
+            "target_app": target_app,
+            "formula_type": formula_type,
+            "update_type": update_type,
+            "update_time": update_time,
+            "trigger_time": trigger_time,
+            "compute_order": compute_order,
+            "enabled": bool(enabled),
+            "sync_qual_time": bool(sync_qual_time),
+            "description": description,
+        }
+        changed_parts = self._describe_formula_changes(
+            existing,
+            {"code": code, "name": name, "formula_string": formula_string, "operands": operands, **new_meta},
+        )
         conn = self._connect()
         try:
             with conn:
+                # 若老版本库中的公式尚无任何快照，先补录一版修改前基线快照，保证首次修改即可对比与回滚
+                if changed_parts or version_action == "rollback":
+                    ver_cnt = conn.execute(
+                        "SELECT COUNT(*) FROM formula_version_history WHERE formula_id = ?",
+                        (formula_id,),
+                    ).fetchone()[0]
+                    if ver_cnt == 0:
+                        self._insert_version_tx(
+                            conn,
+                            formula_id=formula_id,
+                            code=existing["code"],
+                            name=existing["name"],
+                            formula_string=existing["formula_string"],
+                            operands=existing["operands"],
+                            meta=old_meta,
+                            author="system",
+                            action="baseline",
+                            summary="历史基线快照",
+                            created_at=existing["updated_at"] or existing["created_at"] or now,
+                        )
                 conn.execute(
                     """
                     UPDATE sys_formula_define
@@ -838,6 +946,21 @@ class FormulaStore:
                     ),
                 )
                 self._replace_operands_tx(conn, formula_id, operands)
+                if changed_parts or version_action == "rollback":
+                    summary = custom_summary or ("；".join(changed_parts) if changed_parts else "保存更新")
+                    self._insert_version_tx(
+                        conn,
+                        formula_id=formula_id,
+                        code=code,
+                        name=name,
+                        formula_string=formula_string,
+                        operands=operands,
+                        meta=new_meta,
+                        author=author,
+                        action=version_action,
+                        summary=summary,
+                        created_at=now,
+                    )
             updated = self.get_formula(formula_id)
             assert updated is not None
             return updated
@@ -1279,3 +1402,519 @@ class FormulaStore:
             return seen
         finally:
             conn.close()
+
+    # -------------------- 公式版本快照、差异对比与回滚 --------------------
+
+    @staticmethod
+    def _describe_formula_changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+        """对比公式修改前后差异，生成简洁中文变更摘要。"""
+        parts: list[str] = []
+        if (old.get("formula_string") or "") != (new.get("formula_string") or ""):
+            old_lines = (old.get("formula_string") or "").splitlines()
+            new_lines = (new.get("formula_string") or "").splitlines()
+            added = 0
+            removed = 0
+            for line in difflib.unified_diff(old_lines, new_lines, lineterm="", n=0):
+                if line.startswith("+++") or line.startswith("---") or line.startswith("@@"):
+                    continue
+                if line.startswith("+"):
+                    added += 1
+                elif line.startswith("-"):
+                    removed += 1
+            parts.append(f"代码变更 (+{added}/-{removed}行)")
+        if json.dumps(old.get("operands") or [], sort_keys=True, ensure_ascii=False) != json.dumps(
+            new.get("operands") or [], sort_keys=True, ensure_ascii=False
+        ):
+            parts.append(f"变量绑定 ({len(old.get('operands') or [])}→{len(new.get('operands') or [])})")
+        for key, label in (
+            ("code", "标识"),
+            ("name", "名称"),
+            ("target_app", "应用"),
+            ("formula_type", "分类"),
+            ("update_type", "触发方式"),
+            ("update_time", "周期"),
+            ("compute_order", "优先级"),
+            ("enabled", "启停"),
+            ("sync_qual_time", "质量位联动"),
+            ("description", "说明"),
+        ):
+            if old.get(key) != new.get(key):
+                parts.append(f"{label}变更")
+        return parts
+
+    def _insert_version_tx(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        formula_id: int,
+        code: str,
+        name: str,
+        formula_string: str,
+        operands: list[dict[str, Any]],
+        meta: dict[str, Any],
+        author: str,
+        action: str,
+        summary: str,
+        created_at: str,
+        max_versions: int = 100,
+    ) -> int:
+        next_no = (
+            conn.execute(
+                "SELECT COALESCE(MAX(version_no), 0) + 1 FROM formula_version_history WHERE formula_id = ?",
+                (formula_id,),
+            ).fetchone()[0]
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO formula_version_history(
+                formula_id, version_no, created_at, author, action, summary,
+                code, name, formula_string, operands_json, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                formula_id,
+                int(next_no),
+                created_at,
+                author or "engineer",
+                action or "update",
+                summary or "",
+                code,
+                name,
+                formula_string,
+                json.dumps(operands, ensure_ascii=False),
+                json.dumps(meta, ensure_ascii=False),
+            ),
+        )
+        conn.execute(
+            """
+            DELETE FROM formula_version_history
+            WHERE formula_id = ?
+              AND version_id NOT IN (
+                  SELECT version_id FROM formula_version_history
+                  WHERE formula_id = ?
+                  ORDER BY version_no DESC
+                  LIMIT ?
+              )
+            """,
+            (formula_id, formula_id, max_versions),
+        )
+        return int(cur.lastrowid)
+
+    def _hydrate_version_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "version_id": r["version_id"],
+            "formula_id": r["formula_id"],
+            "version_no": r["version_no"],
+            "created_at": r["created_at"],
+            "author": r["author"],
+            "action": r["action"],
+            "summary": r["summary"],
+            "code": r["code"],
+            "name": r["name"],
+            "formula_string": r["formula_string"],
+            "operands": json.loads(r["operands_json"] or "[]"),
+            "meta": json.loads(r["meta_json"] or "{}"),
+        }
+
+    def list_formula_versions(self, formula_id: int, limit: int = 50) -> list[dict[str, Any]]:
+        """获取指定公式的历史版本快照列表（按版本号倒序）；若老公式无记录则自动生成基线版本。"""
+        formula = self.get_formula(formula_id)
+        if formula is None:
+            raise KeyError(f"公式不存在: {formula_id}")
+        limit = min(max(1, int(limit)), 200)
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT * FROM formula_version_history
+                WHERE formula_id = ?
+                ORDER BY version_no DESC
+                LIMIT ?
+                """,
+                (formula_id, limit),
+            ).fetchall()
+            if not rows:
+                with conn:
+                    self._insert_version_tx(
+                        conn,
+                        formula_id=formula_id,
+                        code=formula["code"],
+                        name=formula["name"],
+                        formula_string=formula["formula_string"],
+                        operands=formula["operands"],
+                        meta={
+                            "target_app": formula["target_app"],
+                            "formula_type": formula["formula_type"],
+                            "update_type": formula["update_type"],
+                            "update_time": formula["update_time"],
+                            "trigger_time": formula["trigger_time"],
+                            "compute_order": formula["compute_order"],
+                            "enabled": bool(formula["enabled"]),
+                            "sync_qual_time": bool(formula["sync_qual_time"]),
+                            "description": formula["description"],
+                        },
+                        author="system",
+                        action="baseline",
+                        summary="初始基线版本",
+                        created_at=formula["updated_at"] or formula["created_at"] or _now_iso(),
+                    )
+                rows = conn.execute(
+                    """
+                    SELECT * FROM formula_version_history
+                    WHERE formula_id = ?
+                    ORDER BY version_no DESC
+                    LIMIT ?
+                    """,
+                    (formula_id, limit),
+                ).fetchall()
+            return [self._hydrate_version_row(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_formula_version(self, formula_id: int, version_id: int) -> dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM formula_version_history WHERE formula_id = ? AND version_id = ?",
+                (formula_id, version_id),
+            ).fetchone()
+            return self._hydrate_version_row(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def diff_formula_versions(
+        self,
+        formula_id: int,
+        *,
+        from_version_id: int,
+        to_version_id: int | None = None,
+    ) -> dict[str, Any]:
+        """对比历史版本与目标版本（默认对比当前生效公式）的代码行级差异及属性/变量变更。"""
+        current = self.get_formula(formula_id)
+        if current is None:
+            raise KeyError(f"公式不存在: {formula_id}")
+        from_ver = self.get_formula_version(formula_id, from_version_id)
+        if from_ver is None:
+            raise KeyError(f"历史版本不存在: {from_version_id}")
+
+        if to_version_id is not None:
+            to_ver = self.get_formula_version(formula_id, to_version_id)
+            if to_ver is None:
+                raise KeyError(f"目标版本不存在: {to_version_id}")
+            to_label = f"v{to_ver['version_no']}"
+            to_code_str = to_ver["formula_string"]
+            to_ops = to_ver["operands"]
+            to_meta = {"code": to_ver["code"], "name": to_ver["name"], **to_ver["meta"]}
+        else:
+            to_ver = None
+            to_label = "当前生效版本"
+            to_code_str = current["formula_string"]
+            to_ops = current["operands"]
+            to_meta = {
+                "code": current["code"],
+                "name": current["name"],
+                "target_app": current["target_app"],
+                "formula_type": current["formula_type"],
+                "update_type": current["update_type"],
+                "update_time": current["update_time"],
+                "trigger_time": current["trigger_time"],
+                "compute_order": current["compute_order"],
+                "enabled": bool(current["enabled"]),
+                "sync_qual_time": bool(current["sync_qual_time"]),
+                "description": current["description"],
+            }
+
+        from_meta = {"code": from_ver["code"], "name": from_ver["name"], **from_ver["meta"]}
+        old_lines = (from_ver["formula_string"] or "").splitlines()
+        new_lines = (to_code_str or "").splitlines()
+
+        matcher = difflib.SequenceMatcher(None, old_lines, new_lines)
+        diff_lines: list[dict[str, Any]] = []
+        added_cnt = 0
+        removed_cnt = 0
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                for k in range(i2 - i1):
+                    diff_lines.append(
+                        {"type": "ctx", "old_no": i1 + k + 1, "new_no": j1 + k + 1, "text": old_lines[i1 + k]}
+                    )
+            elif tag == "delete":
+                for i in range(i1, i2):
+                    removed_cnt += 1
+                    diff_lines.append({"type": "del", "old_no": i + 1, "new_no": None, "text": old_lines[i]})
+            elif tag == "insert":
+                for j in range(j1, j2):
+                    added_cnt += 1
+                    diff_lines.append({"type": "add", "old_no": None, "new_no": j + 1, "text": new_lines[j]})
+            elif tag == "replace":
+                for i in range(i1, i2):
+                    removed_cnt += 1
+                    diff_lines.append({"type": "del", "old_no": i + 1, "new_no": None, "text": old_lines[i]})
+                for j in range(j1, j2):
+                    added_cnt += 1
+                    diff_lines.append({"type": "add", "old_no": None, "new_no": j + 1, "text": new_lines[j]})
+
+        # 变量绑定差异
+        from_op_map = {op.get("var_name"): op for op in from_ver["operands"]}
+        to_op_map = {op.get("var_name"): op for op in to_ops}
+        all_vnames = list(dict.fromkeys([*from_op_map.keys(), *to_op_map.keys()]))
+        operand_changes: list[dict[str, Any]] = []
+        for vn in all_vnames:
+            o1 = from_op_map.get(vn)
+            o2 = to_op_map.get(vn)
+            if o1 is None:
+                operand_changes.append({"var_name": vn, "change": "added", "before": None, "after": o2})
+            elif o2 is None:
+                operand_changes.append({"var_name": vn, "change": "removed", "before": o1, "after": None})
+            elif json.dumps(o1, sort_keys=True, ensure_ascii=False) != json.dumps(
+                o2, sort_keys=True, ensure_ascii=False
+            ):
+                operand_changes.append({"var_name": vn, "change": "modified", "before": o1, "after": o2})
+
+        # 元数据字段差异
+        meta_changes: list[dict[str, Any]] = []
+        for key, label in (
+            ("code", "英文标识"),
+            ("name", "公式名称"),
+            ("target_app", "目标应用"),
+            ("formula_type", "分类ID"),
+            ("update_type", "触发方式"),
+            ("update_time", "周期(s)"),
+            ("compute_order", "优先级"),
+            ("enabled", "启用"),
+            ("sync_qual_time", "质量位联动"),
+            ("description", "描述"),
+        ):
+            if from_meta.get(key) != to_meta.get(key):
+                meta_changes.append(
+                    {"field": key, "label": label, "before": from_meta.get(key), "after": to_meta.get(key)}
+                )
+
+        return {
+            "formula_id": formula_id,
+            "from_version": from_ver,
+            "to_version": to_ver,
+            "from_label": f"v{from_ver['version_no']}",
+            "to_label": to_label,
+            "code_diff": diff_lines,
+            "added_lines": added_cnt,
+            "removed_lines": removed_cnt,
+            "operand_changes": operand_changes,
+            "meta_changes": meta_changes,
+            "has_changes": bool(added_cnt or removed_cnt or operand_changes or meta_changes),
+        }
+
+    def rollback_formula_version(
+        self, formula_id: int, version_id: int, *, author: str = "engineer"
+    ) -> dict[str, Any]:
+        """将公式一键回滚到指定历史版本，并生成一条新的 rollback 版本记录。"""
+        current = self.get_formula(formula_id)
+        if current is None:
+            raise KeyError(f"公式不存在: {formula_id}")
+        target = self.get_formula_version(formula_id, version_id)
+        if target is None:
+            raise KeyError(f"历史版本不存在: {version_id}")
+
+        meta = target.get("meta") or {}
+        # 若历史 code 与当前其他公式冲突，保留当前 code 避免唯一索引冲突
+        desired_code = target["code"]
+        if desired_code != current["code"]:
+            conflict = self.get_formula_by_code(desired_code)
+            if conflict is not None and conflict["id"] != formula_id:
+                desired_code = current["code"]
+
+        payload = {
+            "code": desired_code,
+            "name": target["name"],
+            "target_app": meta.get("target_app", current["target_app"]),
+            "formula_type": meta.get("formula_type", current["formula_type"]),
+            "update_type": meta.get("update_type", current["update_type"]),
+            "update_time": meta.get("update_time", current["update_time"]),
+            "trigger_time": meta.get("trigger_time", current["trigger_time"]),
+            "compute_order": meta.get("compute_order", current["compute_order"]),
+            "formula_string": target["formula_string"],
+            "enabled": meta.get("enabled", current["enabled"]),
+            "sync_qual_time": meta.get("sync_qual_time", current["sync_qual_time"]),
+            "description": meta.get("description", current["description"]),
+            "operands": target["operands"],
+            "_author": author,
+            "_version_action": "rollback",
+            "_version_summary": f"回滚至 v{target['version_no']}",
+        }
+        updated = self.update_formula(formula_id, payload)
+        self.bump_revision()
+        return updated
+
+    # -------------------- 系统配置与计算性能统计 --------------------
+
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT setting_value FROM sys_formula_settings WHERE setting_key = ?", (key,)
+            ).fetchone()
+            return str(row["setting_value"]) if row is not None else default
+        finally:
+            conn.close()
+
+    def set_setting(self, key: str, value: str) -> None:
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO sys_formula_settings(setting_key, setting_value, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET
+                        setting_value = excluded.setting_value,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, str(value), now),
+                )
+        finally:
+            conn.close()
+
+    def get_slow_threshold_ms(self) -> float:
+        raw = self.get_setting("slow_threshold_ms", "50.0")
+        try:
+            val = float(raw) if raw is not None else 50.0
+            return max(0.5, min(60000.0, val))
+        except (TypeError, ValueError):
+            return 50.0
+
+    def set_slow_threshold_ms(self, threshold_ms: float) -> float:
+        val = max(0.5, min(60000.0, float(threshold_ms)))
+        self.set_setting("slow_threshold_ms", f"{val:.2f}")
+        self.bump_revision()
+        return round(val, 2)
+
+    @staticmethod
+    def _percentile(sorted_vals: list[float], pct: float) -> float:
+        if not sorted_vals:
+            return 0.0
+        if len(sorted_vals) == 1:
+            return sorted_vals[0]
+        rank = (len(sorted_vals) - 1) * pct
+        lo = int(math.floor(rank))
+        hi = min(len(sorted_vals) - 1, lo + 1)
+        frac = rank - lo
+        return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac
+
+    def get_performance_stats(
+        self,
+        *,
+        threshold_ms: float | None = None,
+        limit: int = 100,
+        sort_by: str = "p95_ms",
+    ) -> dict[str, Any]:
+        """聚合全站公式的计算耗时统计（均值 / P50 / P95 / 最大 / 慢计算次数与占比）。"""
+        thr = self.get_slow_threshold_ms() if threshold_ms is None else max(0.5, float(threshold_ms))
+        formulas = self.list_formulas()
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT formula_id, duration_ms, status, run_at
+                FROM formula_calc_history
+                WHERE duration_ms IS NOT NULL
+                ORDER BY history_id DESC
+                """
+            ).fetchall()
+        finally:
+            conn.close()
+
+        samples_by_fid: dict[int, list[float]] = {}
+        err_by_fid: dict[int, int] = {}
+        last_at_by_fid: dict[int, str] = {}
+        last_ms_by_fid: dict[int, float] = {}
+        for r in rows:
+            fid = int(r["formula_id"])
+            dur = float(r["duration_ms"])
+            samples_by_fid.setdefault(fid, []).append(dur)
+            if r["status"] == "error":
+                err_by_fid[fid] = err_by_fid.get(fid, 0) + 1
+            if fid not in last_at_by_fid:
+                last_at_by_fid[fid] = r["run_at"]
+                last_ms_by_fid[fid] = dur
+
+        items: list[dict[str, Any]] = []
+        all_samples: list[float] = []
+        slow_formula_count = 0
+        total_slow_runs = 0
+        for f in formulas:
+            fid = f["id"]
+            durs = samples_by_fid.get(fid) or []
+            if not durs and f["runtime"].get("duration_ms") is not None:
+                durs = [float(f["runtime"]["duration_ms"])]
+            all_samples.extend(durs)
+            cnt = len(durs)
+            if cnt > 0:
+                s_sorted = sorted(durs)
+                avg_ms = sum(durs) / cnt
+                p50_ms = self._percentile(s_sorted, 0.50)
+                p95_ms = self._percentile(s_sorted, 0.95)
+                max_ms = s_sorted[-1]
+                min_ms = s_sorted[0]
+                slow_cnt = sum(1 for v in durs if v >= thr)
+                slow_rate = (slow_cnt / cnt) * 100.0
+                last_ms = last_ms_by_fid.get(fid, durs[0])
+                is_slow = (p95_ms >= thr) or (last_ms >= thr)
+            else:
+                avg_ms = p50_ms = p95_ms = max_ms = min_ms = 0.0
+                slow_cnt = 0
+                slow_rate = 0.0
+                last_ms = None
+                is_slow = False
+
+            if is_slow:
+                slow_formula_count += 1
+            total_slow_runs += slow_cnt
+
+            items.append(
+                {
+                    "formula_id": fid,
+                    "code": f["code"],
+                    "name": f["name"],
+                    "target_app": f["target_app"],
+                    "formula_type_name": f["formula_type_name"],
+                    "enabled": f["enabled"],
+                    "update_type": f["update_type"],
+                    "sample_count": cnt,
+                    "error_count": err_by_fid.get(fid, 0),
+                    "avg_ms": round(avg_ms, 3),
+                    "p50_ms": round(p50_ms, 3),
+                    "p95_ms": round(p95_ms, 3),
+                    "max_ms": round(max_ms, 3),
+                    "min_ms": round(min_ms, 3),
+                    "last_ms": round(last_ms, 3) if last_ms is not None else None,
+                    "slow_count": slow_cnt,
+                    "slow_rate": round(slow_rate, 1),
+                    "is_slow": is_slow,
+                    "last_run_at": last_at_by_fid.get(fid) or f["runtime"].get("last_run_at"),
+                }
+            )
+
+        valid_sort = {"p95_ms", "max_ms", "avg_ms", "slow_count", "last_ms", "sample_count"}
+        sort_key = sort_by if sort_by in valid_sort else "p95_ms"
+        items.sort(
+            key=lambda x: (
+                1 if x["is_slow"] else 0,
+                float(x[sort_key] or 0.0),
+                float(x["max_ms"] or 0.0),
+            ),
+            reverse=True,
+        )
+        all_sorted = sorted(all_samples)
+        summary = {
+            "threshold_ms": round(thr, 2),
+            "total_formulas": len(formulas),
+            "sampled_formulas": sum(1 for x in items if x["sample_count"] > 0),
+            "slow_formulas": slow_formula_count,
+            "total_samples": len(all_samples),
+            "total_slow_runs": total_slow_runs,
+            "global_avg_ms": round(sum(all_samples) / len(all_samples), 3) if all_samples else 0.0,
+            "global_p95_ms": round(self._percentile(all_sorted, 0.95), 3) if all_sorted else 0.0,
+            "global_max_ms": round(all_sorted[-1], 3) if all_sorted else 0.0,
+        }
+        return {"summary": summary, "items": items[: max(1, int(limit))]}

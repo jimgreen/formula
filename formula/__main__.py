@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 import uvicorn
@@ -36,6 +37,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=1.0,
         help="周期调度轮询间隔（秒，默认 1.0）",
     )
+    parser.add_argument(
+        "--auth-mode",
+        choices=("optional", "required", "off"),
+        default=os.environ.get("FORMULA_AUTH_MODE", "optional"),
+        help="角色权限模式：optional（默认，支持值班只读锁与工程师登录）/ required（默认只读，写操作需工程师登录）/ off",
+    )
     return parser
 
 
@@ -46,6 +53,7 @@ def main(argv: list[str] | None = None) -> None:
         workspace_root=Path(args.workspace_root),
         enable_scheduler=not args.no_scheduler,
         scheduler_tick=args.tick,
+        auth_mode=args.auth_mode,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

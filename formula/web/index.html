@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261202-01" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261202-02" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -45,6 +45,18 @@
         <span class="live-clock mono" id="liveClock">--:--:--</span>
 
         <div class="ui-global-controls">
+          <button type="button" id="btnOpenPerf" class="btn btn-compact btn-icon-only filter-trigger-btn" data-i18n-title="perf.title" aria-label="Performance">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+            <span id="perfSlowBadge" class="filter-dot is-warn hidden">0</span>
+          </button>
+          <button type="button" id="btnOpenEvents" class="btn btn-compact btn-icon-only filter-trigger-btn" data-i18n-title="events.title" aria-label="Events">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            <span id="eventWatchDot" class="watch-dot hidden" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="btnAuthRole" class="btn btn-compact btn-role" data-i18n-title="auth.title" aria-label="Role and Auth">
+            <svg class="ico" id="authRoleIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <span id="authRoleLabel" data-i18n="auth.roleEngineer">工程师</span>
+          </button>
           <button type="button" id="btnManual" class="btn btn-compact btn-icon-only" data-i18n-title="manual.title" aria-label="User Manual" aria-haspopup="true" aria-expanded="false">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           </button>
@@ -268,6 +280,14 @@
                   <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
                   <strong id="dashEnvAlerts">0</strong>
                 </button>
+                <button type="button" class="env-chip env-chip-btn" id="dashEnvSlowBtn" data-i18n-title="perf.title">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+                  <strong id="dashEnvSlow">0</strong>
+                </button>
+                <button type="button" class="env-chip env-chip-btn" id="dashEnvWatchBtn" data-i18n-title="events.title">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                  <strong id="dashEnvWatch">0</strong>
+                </button>
               </div>
 
               <!-- 左侧：输入数据源 SQLite 节点 -->
@@ -434,6 +454,9 @@
                   <button type="button" id="btnWhatIfPreview" class="btn btn-compact btn-icon-only" data-i18n-title="action.whatIf" aria-label="What-If">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
                   </button>
+                  <button type="button" id="btnFormulaVersions" class="btn btn-compact btn-icon-only" data-i18n-title="versions.title" aria-label="Version History">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/><path d="M3 12h2"/></svg>
+                  </button>
                   <button type="button" id="btnCalcSelected" class="btn btn-compact btn-icon-only" data-i18n-title="action.calcWrite" aria-label="Run and Write">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                   </button>
@@ -580,6 +603,9 @@
                   </button>
                   <button type="button" id="btnMonCalc" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="action.calcWrite" aria-label="Run and Write">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  </button>
+                  <button type="button" id="btnMonVersions" class="btn btn-xs btn-icon-only" data-i18n-title="versions.title" aria-label="Version History">
+                    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/><path d="M3 12h2"/></svg>
                   </button>
                   <button type="button" id="btnMonLocateDef" class="btn btn-xs btn-icon-only" data-i18n-title="action.edit" aria-label="Edit">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
@@ -888,6 +914,205 @@
     </div>
   </div>
 
+  <!-- ================= 模态弹窗 7：公式版本历史、代码对比与一键回滚 ================= -->
+  <div id="versionsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-xl">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="versions.title">版本历史与代码对比</h3>
+          <span class="mono-tag" id="versionsFormulaTag">—</span>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseVersions">✕</button>
+      </div>
+      <div class="versions-body">
+        <div class="versions-list-col">
+          <div class="subbar">
+            <span class="subbar-title" data-i18n="versions.snapshots">历史快照</span>
+            <span class="mono-muted" id="versionsCountTag">0</span>
+          </div>
+          <div class="versions-list" id="versionsList"></div>
+        </div>
+        <div class="versions-diff-col">
+          <div class="subbar">
+            <div class="versions-diff-head">
+              <span class="subbar-title" id="versionsDiffTitle">—</span>
+              <span class="mono-tag" id="versionsDiffStats">—</span>
+            </div>
+            <button type="button" id="btnRollbackVersion" class="btn btn-xs btn-danger-ghost" disabled data-i18n="versions.rollback">回滚到此版本</button>
+          </div>
+          <div class="versions-meta-diff" id="versionsMetaDiff"></div>
+          <div class="versions-code-diff mono" id="versionsCodeDiff"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 模态弹窗 8：计算性能排行与慢计算告警 ================= -->
+  <div id="perfModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-xl">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="perf.title">计算性能排行与慢计算告警</h3>
+          <span class="mono-tag" id="perfSummaryTag">—</span>
+        </div>
+        <div class="modal-foot-actions">
+          <label class="inline-check">
+            <span data-i18n="perf.threshold">告警阈值 (ms)</span>
+            <input type="number" id="perfThresholdInput" class="input-compact input-threshold mono" min="0.5" max="60000" step="0.5" value="50" />
+          </label>
+          <button type="button" id="btnSavePerfThreshold" class="btn btn-xs btn-primary" data-i18n="action.save">保存</button>
+          <select id="perfSortSelect" class="select-compact" aria-label="Sort by">
+            <option value="p95_ms" data-i18n="perf.sortP95">按 P95</option>
+            <option value="max_ms" data-i18n="perf.sortMax">按最大耗时</option>
+            <option value="avg_ms" data-i18n="perf.sortAvg">按均值</option>
+            <option value="slow_count" data-i18n="perf.sortSlow">按慢次数</option>
+          </select>
+          <button type="button" id="btnRefreshPerf" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
+          <button type="button" id="btnClosePerf" class="icon-btn">✕</button>
+        </div>
+      </div>
+      <div class="table-wrap modal-table-body">
+        <table class="grid-table">
+          <thead>
+            <tr>
+              <th class="col-st" data-i18n="col.status">状态</th>
+              <th class="col-code" data-i18n="col.code">英文标识</th>
+              <th class="col-name" data-i18n="col.name">公式名称</th>
+              <th class="col-app" data-i18n="col.app">应用</th>
+              <th class="col-ops num" data-i18n="perf.samples">样本</th>
+              <th class="col-ms num" data-i18n="perf.avg">均值 (ms)</th>
+              <th class="col-ms num" data-i18n="perf.p95">P95 (ms)</th>
+              <th class="col-ms num" data-i18n="perf.max">最大 (ms)</th>
+              <th class="col-ops num" data-i18n="perf.slowRuns">慢次数</th>
+              <th class="col-ms num" data-i18n="perf.slowRate">慢占比</th>
+              <th class="col-act" data-i18n="col.actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="perfTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 模态弹窗 9：事件触发驱动与测点变位监听 ================= -->
+  <div id="eventsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-xl">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="events.title">事件触发驱动与测点变位监听</h3>
+          <span class="mono-tag" id="eventsWatchTag">—</span>
+        </div>
+        <div class="modal-foot-actions">
+          <button type="button" id="btnToggleEventWatch" class="btn btn-xs btn-status">
+            <span class="status-dot" id="eventWatchModalDot"></span>
+            <span id="eventWatchModalLabel" data-i18n="events.watchOn">监听开启</span>
+          </button>
+          <button type="button" id="btnRefreshEvents" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
+          <button type="button" id="btnCloseEvents" class="icon-btn">✕</button>
+        </div>
+      </div>
+      <div class="events-trigger-bar">
+        <select id="eventPresetSelect" class="select-compact events-preset-sel" aria-label="Trigger target"></select>
+        <label class="inline-check">
+          <input type="checkbox" id="chkEventCascade" checked />
+          <span data-i18n="events.cascade">级联下游</span>
+        </label>
+        <label class="inline-check">
+          <input type="checkbox" id="chkEventWriteBack" checked />
+          <span data-i18n="events.writeBack">写回库</span>
+        </label>
+        <button type="button" id="btnFireEventNow" class="btn btn-compact btn-primary" data-i18n="events.fireNow">立即触发</button>
+      </div>
+      <div class="subbar events-tabs-bar">
+        <div class="tabs-inline">
+          <button type="button" class="tab-pill is-active" data-event-tab="recent" data-i18n="events.tabRecent">触发流水</button>
+          <button type="button" class="tab-pill" data-event-tab="watched" data-i18n="events.tabWatched">监听测点</button>
+        </div>
+        <span class="mono-muted" id="eventsCountTag">0</span>
+      </div>
+      <div class="table-wrap modal-table-body" id="eventsRecentWrap">
+        <table class="grid-table">
+          <thead>
+            <tr>
+              <th class="col-id">#</th>
+              <th class="col-time" data-i18n="col.time">时间</th>
+              <th class="col-app" data-i18n="events.source">触发源</th>
+              <th data-i18n="events.matched">命中公式</th>
+              <th class="col-ops num" data-i18n="events.result">成/败/写</th>
+              <th class="col-ms num" data-i18n="col.duration">耗时 (ms)</th>
+            </tr>
+          </thead>
+          <tbody id="eventsRecentBody"></tbody>
+        </table>
+      </div>
+      <div class="table-wrap modal-table-body hidden" id="eventsWatchedWrap">
+        <table class="grid-table">
+          <thead>
+            <tr>
+              <th class="col-code" data-i18n="col.code">英文标识</th>
+              <th class="col-var" data-i18n="col.varName">变量名</th>
+              <th class="col-db" data-i18n="col.dbPath">SQLite 库</th>
+              <th class="col-tbl" data-i18n="col.table">表名</th>
+              <th class="col-col" data-i18n="col.column">字段</th>
+              <th class="col-pk" data-i18n="col.row">行记录</th>
+            </tr>
+          </thead>
+          <tbody id="eventsWatchedBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 模态弹窗 10：角色权限与值班只读锁 ================= -->
+  <div id="authModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="auth.title">角色与编辑权限</h3>
+          <span class="badge" id="authModalRoleBadge">—</span>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseAuth">✕</button>
+      </div>
+      <div class="modal-body auth-modal-body">
+        <div id="authEngineerPane" class="auth-pane">
+          <div class="auth-current-row">
+            <span class="mono-muted" id="authCurrentUser">—</span>
+            <button type="button" id="btnLockViewerMode" class="btn btn-compact btn-warn-ghost" data-i18n="auth.lockViewer">切为只读值班锁</button>
+          </div>
+          <div class="auth-divider"></div>
+          <div class="auth-section-title" data-i18n="auth.changePwd">修改密码</div>
+          <label class="field-row">
+            <span class="field-label" data-i18n="auth.oldPwd">原密码</span>
+            <input type="password" id="authOldPwd" class="input-compact" autocomplete="current-password" />
+          </label>
+          <label class="field-row">
+            <span class="field-label" data-i18n="auth.newPwd">新密码</span>
+            <input type="password" id="authNewPwd" class="input-compact" autocomplete="new-password" />
+          </label>
+          <div class="auth-inline-actions">
+            <button type="button" id="btnChangePwd" class="btn btn-compact" data-i18n="auth.savePwd">更新密码</button>
+          </div>
+        </div>
+        <form id="authLoginForm" class="auth-pane hidden">
+          <label class="field-row">
+            <span class="field-label" data-i18n="auth.username">账号</span>
+            <select id="authUsernameSelect" class="select-compact">
+              <option value="engineer" data-i18n="auth.accountEngineer">engineer（工程师）</option>
+              <option value="viewer" data-i18n="auth.accountViewer">viewer（只读值班）</option>
+            </select>
+          </label>
+          <label class="field-row">
+            <span class="field-label" data-i18n="auth.password">密码</span>
+            <input type="password" id="authPasswordInput" class="input-compact" autocomplete="current-password" />
+          </label>
+          <div class="auth-inline-actions">
+            <button type="submit" id="btnAuthLogin" class="btn btn-compact btn-primary" data-i18n="auth.loginUnlock">登录解锁</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- 全局复用：限高可分级折叠浮层选择器（用于多级 SQLite 目录、表、行、字段等） -->
   <div id="cellPopover" class="cell-popover hidden" role="listbox">
     <div class="pop-head">
@@ -983,7 +1208,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261202-01"></script>
-  <script src="/static/app.js?v=20261202-01"></script>
+  <script src="/static/i18n.js?v=20261202-02"></script>
+  <script src="/static/app.js?v=20261202-02"></script>
 </body>
 </html>

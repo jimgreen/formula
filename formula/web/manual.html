@@ -8,9 +8,9 @@
     :root {
       --font-sans: "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
       --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, ui-monospace, monospace;
-      --bg-page: #F5F7FB;
+      --bg-page: #E5EAF2;
       --bg-card: #FFFFFF;
-      --bg-subtle: #EEF2F9;
+      --bg-subtle: #F1F5F9;
       --bg-code: #0F172A;
       --text-code: #E2E8F0;
       --text-primary: #0F172A;
@@ -18,30 +18,35 @@
       --text-muted: #64748B;
       --border: #DCE4F0;
       --border-strong: #CBD5E1;
-      --accent: #2563EB;
-      --accent-soft: rgba(37, 99, 235, 0.10);
+      --accent: #1D4ED8;
+      --accent-soft: rgba(29, 78, 216, 0.09);
       --ok: #059669;
       --ok-soft: rgba(5, 150, 105, 0.10);
       --warn: #D97706;
       --warn-soft: rgba(217, 119, 6, 0.12);
       --danger: #DC2626;
       --danger-soft: rgba(220, 38, 38, 0.10);
-      --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
-      --radius: 10px;
+      --shadow-sheet: 0 6px 26px rgba(15, 23, 42, 0.10), 0 1px 4px rgba(15, 23, 42, 0.06);
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+      --radius: 8px;
+      --a4-width: 210mm;
+      --a4-height: 297mm;
+      --a4-pad-y: 18mm;
+      --a4-pad-x: 16mm;
     }
 
     html[data-reading-theme="dark"] {
       color-scheme: dark;
-      --bg-page: #0B1020;
-      --bg-card: #121A2F;
-      --bg-subtle: #1A2542;
-      --bg-code: #080D1A;
+      --bg-page: #070B16;
+      --bg-card: #11182B;
+      --bg-subtle: #1A2440;
+      --bg-code: #090E1C;
       --text-code: #E2E8F0;
       --text-primary: #F1F5F9;
       --text-secondary: #94A3B8;
       --text-muted: #7186A8;
-      --border: rgba(148, 163, 184, 0.18);
-      --border-strong: rgba(148, 163, 184, 0.30);
+      --border: rgba(148, 163, 184, 0.20);
+      --border-strong: rgba(148, 163, 184, 0.32);
       --accent: #60A5FA;
       --accent-soft: rgba(96, 165, 250, 0.16);
       --ok: #34D399;
@@ -50,7 +55,8 @@
       --warn-soft: rgba(251, 191, 36, 0.15);
       --danger: #FB7185;
       --danger-soft: rgba(251, 113, 133, 0.16);
-      --shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
+      --shadow-sheet: 0 10px 32px rgba(0, 0, 0, 0.45);
+      --shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
     }
 
     * { box-sizing: border-box; }
@@ -60,8 +66,8 @@
       background: var(--bg-page);
       color: var(--text-primary);
       font-family: var(--font-sans);
-      font-size: 14px;
-      line-height: 1.75;
+      font-size: 10.5pt;
+      line-height: 1.68;
       -webkit-font-smoothing: antialiased;
     }
 
@@ -151,27 +157,28 @@
     }
     .doc-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 
-    /* 主体两栏结构 */
+    /* 主体两栏结构：左目录 + 右标准 A4 纸张 */
     .doc-layout {
-      max-width: 1380px;
+      max-width: 1140px;
       margin: 0 auto;
       display: grid;
-      grid-template-columns: 272px minmax(0, 1fr);
+      grid-template-columns: 252px var(--a4-width);
+      justify-content: center;
       gap: 24px;
-      padding: 22px 24px 64px;
+      padding: 22px 20px 64px;
       align-items: start;
     }
 
     /* 左侧目录 */
     .doc-toc {
       position: sticky;
-      top: 74px;
-      max-height: calc(100vh - 96px);
+      top: 72px;
+      max-height: calc(100vh - 94px);
       overflow-y: auto;
       background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 14px 12px;
+      padding: 13px 11px;
       box-shadow: var(--shadow);
     }
     .toc-heading {
@@ -193,11 +200,11 @@
     }
     .toc-list a {
       display: block;
-      padding: 5.5px 9px;
+      padding: 5px 8px;
       border-radius: 6px;
       color: var(--text-secondary);
       text-decoration: none;
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 500;
       line-height: 1.35;
       transition: background 150ms ease, color 150ms ease;
@@ -213,219 +220,380 @@
       box-shadow: inset 3px 0 0 var(--accent);
     }
     .toc-sub {
-      padding-left: 14px;
+      padding-left: 12px;
       margin: 2px 0 4px;
       list-style: none;
     }
     .toc-sub a {
-      font-size: 12px;
-      padding: 3.5px 8px;
+      font-size: 11.5px;
+      padding: 3px 8px;
       color: var(--text-muted);
     }
 
-    /* 正文卡片 */
+    /* 右侧标准 A4 纸张栈 */
     .doc-main {
+      width: var(--a4-width);
+      max-width: 100%;
       min-width: 0;
       display: flex;
       flex-direction: column;
-      gap: 22px;
+      gap: 18px;
     }
 
-    /* 封面横幅 */
+    /* A4 纸张通用外观 */
+    .a4-sheet {
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sheet);
+      border-radius: 3px;
+    }
+
+    /* 第 1 页：独立 A4 出版级封面（白底省墨，适合直接黑白/彩色打印） */
     .doc-cover {
-      background: linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #1D3B6E 100%);
-      color: #F8FAFC;
-      border-radius: 14px;
-      padding: 32px 36px;
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+      min-height: var(--a4-height);
+      padding: 24mm 20mm 20mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
       position: relative;
       overflow: hidden;
+      border-top: 6px solid var(--accent);
+    }
+    .cover-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border-strong);
+    }
+    .cover-brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .cover-logo-box {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #1D4ED8, #4F46E5);
+      color: #FFFFFF;
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .cover-brand-name {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text-primary);
+      letter-spacing: 0.02em;
+    }
+    .cover-doc-code {
+      font-family: var(--font-mono);
+      font-size: 10.5pt;
+      color: var(--text-muted);
+    }
+    .cover-center {
+      margin: auto 0;
+      padding: 16mm 0;
     }
     .cover-kicker {
       display: inline-block;
       font-family: var(--font-mono);
-      font-size: 11.5px;
-      font-weight: 600;
+      font-size: 9.5pt;
+      font-weight: 700;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #7DD3FC;
-      background: rgba(125, 211, 252, 0.14);
-      border: 1px solid rgba(125, 211, 252, 0.30);
-      border-radius: 999px;
-      padding: 3px 12px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 3px 10px;
       margin-bottom: 14px;
     }
     .doc-cover h1 {
-      margin: 0 0 10px;
-      font-size: 30px;
-      line-height: 1.25;
+      margin: 0 0 12px;
+      font-size: 28pt;
+      line-height: 1.22;
       font-weight: 800;
+      color: var(--text-primary);
       letter-spacing: -0.01em;
     }
-    .cover-desc {
+    .cover-subtitle {
       margin: 0 0 22px;
-      font-size: 14.5px;
-      color: #CBD5E1;
-      max-width: 780px;
+      font-size: 13pt;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .cover-desc {
+      margin: 0 0 24px;
+      font-size: 10.5pt;
+      line-height: 1.75;
+      color: var(--text-secondary);
+      padding-left: 14px;
+      border-left: 3px solid var(--accent);
     }
     .cover-meta-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
     }
     .cover-meta-card {
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 10px;
-      padding: 10px 14px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 13px;
     }
     .cover-meta-label {
-      font-size: 11px;
-      color: #94A3B8;
+      font-size: 8.5pt;
+      color: var(--text-muted);
       margin-bottom: 2px;
     }
     .cover-meta-val {
       font-family: var(--font-mono);
-      font-size: 13px;
+      font-size: 10pt;
       font-weight: 700;
-      color: #F8FAFC;
+      color: var(--text-primary);
+    }
+    .cover-footer {
+      padding-top: 12px;
+      border-top: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 9pt;
+      color: var(--text-muted);
     }
 
-    /* 章节容器 */
+    /* 第 2 页：独立 A4 纸面目录页（装订翻阅 + 在线点击跳转） */
+    .doc-print-toc {
+      min-height: var(--a4-height);
+      padding: var(--a4-pad-y) var(--a4-pad-x);
+      display: flex;
+      flex-direction: column;
+    }
+    .print-toc-title {
+      margin: 0 0 14px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--accent);
+      font-size: 17pt;
+      font-weight: 800;
+      color: var(--text-primary);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+    }
+    .print-toc-title span {
+      font-family: var(--font-mono);
+      font-size: 9pt;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+    }
+    .print-toc-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 22px;
+      align-items: start;
+    }
+    .print-toc-group {
+      padding: 6px 0;
+      border-bottom: 1px dashed var(--border-strong);
+      break-inside: avoid;
+    }
+    .print-toc-main {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 10pt;
+      font-weight: 700;
+      color: var(--text-primary);
+      text-decoration: none;
+      margin-bottom: 3px;
+    }
+    .print-toc-main:hover { color: var(--accent); }
+    .print-toc-num {
+      font-family: var(--font-mono);
+      font-size: 9pt;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .print-toc-subs {
+      list-style: none;
+      margin: 2px 0 0;
+      padding: 0 0 0 16px;
+    }
+    .print-toc-subs li {
+      margin: 2px 0;
+    }
+    .print-toc-subs a {
+      font-size: 9pt;
+      color: var(--text-secondary);
+      text-decoration: none;
+      line-height: 1.45;
+    }
+    .print-toc-subs a:hover { color: var(--accent); text-decoration: underline; }
+    .print-toc-note {
+      margin-top: auto;
+      padding-top: 10px;
+      font-size: 8.5pt;
+      color: var(--text-muted);
+      border-top: 1px solid var(--border);
+    }
+
+    /* 第 3 页起：A4 连续正文纸面 */
+    .a4-body-sheet {
+      padding: var(--a4-pad-y) var(--a4-pad-x);
+    }
+
+    /* 章节容器（A4 连续纸面排版，去除多余卡片套盒） */
     .doc-section {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 26px 30px;
-      box-shadow: var(--shadow);
-      scroll-margin-top: 70px;
+      padding: 0 0 18px;
+      margin: 0 0 22px;
+      border-bottom: 1px solid var(--border);
+      scroll-margin-top: 68px;
+    }
+    .doc-section:last-child {
+      margin-bottom: 0;
+      padding-bottom: 0;
+      border-bottom: 0;
     }
     .doc-section h2 {
-      margin: 0 0 16px;
-      padding-bottom: 10px;
-      border-bottom: 2px solid var(--accent-soft);
-      font-size: 21px;
-      font-weight: 700;
+      margin: 0 0 12px;
+      padding-bottom: 7px;
+      border-bottom: 1.5px solid var(--accent);
+      font-size: 14.5pt;
+      font-weight: 800;
       color: var(--text-primary);
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
     .sec-num {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 28px;
-      height: 28px;
+      min-width: 24px;
+      height: 24px;
       padding: 0 6px;
-      border-radius: 7px;
+      border-radius: 5px;
       background: var(--accent);
       color: #FFFFFF;
       font-family: var(--font-mono);
-      font-size: 13px;
+      font-size: 10pt;
       font-weight: 700;
       flex-shrink: 0;
     }
     .doc-section h3 {
-      margin: 22px 0 10px;
-      font-size: 16px;
+      margin: 15px 0 7px;
+      font-size: 11.5pt;
       font-weight: 700;
       color: var(--text-primary);
-      scroll-margin-top: 72px;
+      scroll-margin-top: 70px;
     }
     .doc-section h4 {
-      margin: 14px 0 6px;
-      font-size: 14px;
+      margin: 11px 0 5px;
+      font-size: 10.5pt;
       font-weight: 700;
       color: var(--accent);
     }
     .doc-section p {
-      margin: 0 0 10px;
+      margin: 0 0 8px;
       color: var(--text-primary);
+      text-align: justify;
     }
     .doc-section ul, .doc-section ol {
-      margin: 0 0 12px;
-      padding-left: 22px;
+      margin: 0 0 9px;
+      padding-left: 20px;
     }
-    .doc-section li { margin-bottom: 6px; }
+    .doc-section li { margin-bottom: 4px; }
 
-    /* 特性网格 */
+    /* 特性网格（A4 版心 2 列最舒展） */
     .feature-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
-      margin: 14px 0 18px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+      margin: 10px 0 14px;
     }
     .feature-card {
       background: var(--bg-subtle);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 13px 14px;
-      break-inside: avoid;
-    }
-    .feature-card strong {
-      display: block;
-      font-size: 13.5px;
-      color: var(--text-primary);
-      margin-bottom: 5px;
-    }
-    .feature-card p {
-      margin: 0;
-      font-size: 12.5px;
-      color: var(--text-secondary);
-      line-height: 1.6;
-    }
-
-    /* 截图展示卡片 */
-    .doc-figure {
-      margin: 14px 0 18px;
-      background: var(--bg-subtle);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      overflow: hidden;
+      border-radius: 6px;
+      padding: 9px 11px;
       break-inside: avoid;
       page-break-inside: avoid;
     }
+    .feature-card strong {
+      display: block;
+      font-size: 10pt;
+      color: var(--text-primary);
+      margin-bottom: 3px;
+    }
+    .feature-card p {
+      margin: 0;
+      font-size: 9.2pt;
+      color: var(--text-secondary);
+      line-height: 1.52;
+      text-align: left;
+    }
+
+    /* 截图展示卡片（A4 版心按比例限高，一页可稳排 2 步图文） */
+    .doc-figure {
+      margin: 10px 0 13px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      overflow: hidden;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      text-align: center;
+    }
     .doc-figure img {
       display: block;
-      width: 100%;
+      max-width: 100%;
+      width: auto;
+      max-height: 102mm;
       height: auto;
+      margin: 0 auto;
       border-bottom: 1px solid var(--border);
     }
     .doc-figure figcaption {
-      padding: 8px 14px;
-      font-size: 12.5px;
+      display: block;
+      padding: 6px 11px;
+      font-size: 9pt;
+      line-height: 1.5;
       color: var(--text-secondary);
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
+      text-align: left;
     }
     .fig-tag {
+      display: inline-block;
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 8.2pt;
       font-weight: 700;
-      padding: 1px 7px;
-      border-radius: 999px;
+      padding: 0.5px 6px;
+      margin-right: 7px;
+      border-radius: 4px;
       background: var(--accent-soft);
       color: var(--accent);
-      flex-shrink: 0;
+      vertical-align: baseline;
     }
 
     /* SVG 架构图容器 */
     .arch-box {
-      margin: 14px 0 18px;
-      padding: 16px;
+      margin: 10px 0 13px;
+      padding: 10px;
       background: var(--bg-subtle);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 6px;
       overflow-x: auto;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
     .arch-box svg {
       display: block;
       width: 100%;
-      max-width: 920px;
+      max-width: 174mm;
       height: auto;
       margin: 0 auto;
     }
@@ -434,30 +602,41 @@
     .table-scroll {
       width: 100%;
       overflow-x: auto;
-      margin: 10px 0 16px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      margin: 8px 0 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
     }
     table.doc-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12.5px;
-      line-height: 1.55;
+      font-size: 9pt;
+      line-height: 1.48;
+      table-layout: auto;
     }
     table.doc-table thead th {
       background: var(--bg-subtle);
-      color: var(--text-secondary);
+      color: var(--text-primary);
       font-weight: 700;
       text-align: left;
-      padding: 8px 10px;
+      padding: 6px 8px;
       border-bottom: 1px solid var(--border-strong);
       white-space: nowrap;
       vertical-align: middle;
     }
     table.doc-table tbody td {
-      padding: 7px 10px;
+      padding: 5.5px 8px;
       border-bottom: 1px solid var(--border);
       vertical-align: middle;
+      overflow-wrap: anywhere;
+    }
+    table.doc-table tbody td:first-child {
+      white-space: nowrap;
+    }
+    table.doc-table tbody td:first-child code {
+      word-break: normal;
+    }
+    table.doc-table.allow-wrap-first tbody td:first-child {
+      white-space: normal;
     }
     table.doc-table tbody tr:last-child td { border-bottom: 0; }
     table.doc-table tbody tr:nth-child(even) { background: rgba(148, 163, 184, 0.05); }
@@ -465,24 +644,28 @@
     /* 行内代码与代码块 */
     code {
       font-family: var(--font-mono);
-      font-size: 12px;
-      padding: 1px 5px;
-      border-radius: 4px;
+      font-size: 8.8pt;
+      padding: 0.5px 4px;
+      border-radius: 3px;
       background: var(--bg-subtle);
       color: var(--accent);
+      word-break: break-word;
     }
     pre {
-      margin: 8px 0 14px;
-      padding: 13px 16px;
-      border-radius: 8px;
+      margin: 7px 0 11px;
+      padding: 9px 12px;
+      border-radius: 6px;
       background: var(--bg-code);
       color: var(--text-code);
       font-family: var(--font-mono);
-      font-size: 12px;
-      line-height: 1.58;
+      font-size: 8.5pt;
+      line-height: 1.5;
       overflow-x: auto;
-      border: 1px solid rgba(148, 163, 184, 0.18);
+      white-space: pre-wrap;
+      word-break: break-word;
+      border: 1px solid rgba(148, 163, 184, 0.22);
       break-inside: avoid;
+      page-break-inside: avoid;
     }
     pre code {
       background: transparent;
@@ -493,13 +676,15 @@
 
     /* 提示框与示例卡片 */
     .callout {
-      margin: 12px 0 16px;
-      padding: 11px 14px;
-      border-radius: 8px;
-      border-left: 4px solid var(--accent);
+      margin: 9px 0 12px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border-left: 3.5px solid var(--accent);
       background: var(--accent-soft);
-      font-size: 13px;
+      font-size: 9.5pt;
+      line-height: 1.58;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
     .callout.is-ok { border-left-color: var(--ok); background: var(--ok-soft); }
     .callout.is-warn { border-left-color: var(--warn); background: var(--warn-soft); }
@@ -507,106 +692,110 @@
     .callout strong { color: var(--text-primary); }
 
     .example-card {
-      margin: 18px 0 24px;
+      margin: 12px 0 18px;
       border: 1px solid var(--border-strong);
-      border-radius: 10px;
+      border-radius: 7px;
       overflow: hidden;
       background: var(--bg-card);
-      scroll-margin-top: 72px;
+      scroll-margin-top: 70px;
     }
     .example-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      padding: 11px 16px;
+      gap: 8px;
+      padding: 8px 12px;
       background: var(--bg-subtle);
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-strong);
       break-after: avoid;
+      page-break-after: avoid;
     }
     .example-head strong {
-      font-size: 14.5px;
+      font-size: 10.5pt;
       color: var(--text-primary);
     }
     .example-badge {
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 8.2pt;
       font-weight: 700;
-      padding: 2px 8px;
-      border-radius: 999px;
+      padding: 2px 7px;
+      border-radius: 4px;
       background: var(--accent);
       color: #FFFFFF;
       white-space: nowrap;
     }
     .example-body {
-      padding: 14px 16px 16px;
+      padding: 10px 12px 12px;
     }
 
     /* 示例教学逐步骤卡片 */
     .step-list {
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      margin: 12px 0 6px;
+      gap: 10px;
+      margin: 9px 0 2px;
     }
     .step-block {
       border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 12px 14px;
-      background: var(--bg-page);
+      border-radius: 6px;
+      padding: 8px 10px;
+      background: var(--bg-subtle);
       break-inside: avoid;
       page-break-inside: avoid;
     }
     .step-header {
       display: flex;
       align-items: flex-start;
-      gap: 9px;
-      margin-bottom: 8px;
+      gap: 8px;
+      margin-bottom: 6px;
     }
     .step-num {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 56px;
-      height: 22px;
-      padding: 0 7px;
-      border-radius: 6px;
+      min-width: 48px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 4px;
       background: var(--accent);
       color: #FFFFFF;
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 8.2pt;
       font-weight: 700;
       flex-shrink: 0;
-      margin-top: 2px;
+      margin-top: 1px;
     }
     .step-text {
-      font-size: 13.5px;
+      font-size: 9.5pt;
       color: var(--text-primary);
-      line-height: 1.65;
+      line-height: 1.55;
     }
     .step-block .doc-figure {
-      margin: 8px 0 0;
+      margin: 6px 0 0;
+      background: var(--bg-card);
+    }
+    .step-block .doc-figure img {
+      max-height: 92mm;
     }
 
     .kbd {
       display: inline-block;
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 8.2pt;
       font-weight: 600;
-      padding: 1px 6px;
-      border-radius: 4px;
+      padding: 0.5px 5px;
+      border-radius: 3px;
       border: 1px solid var(--border-strong);
       background: var(--bg-subtle);
       color: var(--text-primary);
-      box-shadow: 0 1px 0 var(--border-strong);
     }
     .pill {
       display: inline-block;
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 8.2pt;
       font-weight: 700;
-      padding: 1px 7px;
-      border-radius: 999px;
+      padding: 1px 6px;
+      border-radius: 4px;
     }
     .pill-ok { background: var(--ok-soft); color: var(--ok); }
     .pill-warn { background: var(--warn-soft); color: var(--warn); }
@@ -616,7 +805,86 @@
     /* 离线 HTML 导出态自动隐藏在线专属按钮 */
     html[data-export="standalone"] .only-online { display: none !important; }
 
-    /* PDF 导出态与打印精排 */
+    /* 响应式：仅针对屏幕小屏自动收起左栏，严禁影响 A4（794px）打印态 */
+    @media screen and (max-width: 1120px) {
+      .doc-layout {
+        grid-template-columns: minmax(0, var(--a4-width));
+        padding: 14px 12px 48px;
+      }
+      .doc-toc { position: static; max-height: none; width: 100%; }
+    }
+    @media screen and (max-width: 820px) {
+      .doc-cover, .doc-print-toc { min-height: auto; padding: 20px 16px; }
+      .a4-body-sheet { padding: 18px 14px; }
+      .print-toc-grid, .feature-grid, .cover-meta-grid { grid-template-columns: 1fr; }
+    }
+
+    /* 标准 A4 印刷页面定义（含自动页眉、页脚与页码） */
+    @page {
+      size: A4 portrait;
+      margin: 18mm 16mm 18mm 16mm;
+      @top-left {
+        content: "Formula Studio 软件使用说明书";
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 8pt;
+        color: #64748B;
+        border-bottom: 0.5pt solid #CBD5E1;
+        padding-bottom: 2.5mm;
+        margin-bottom: 3.5mm;
+        vertical-align: bottom;
+      }
+      @top-right {
+        content: "v0.1.0 · A4 印刷版";
+        font-family: "JetBrains Mono", Consolas, monospace;
+        font-size: 7.8pt;
+        color: #64748B;
+        border-bottom: 0.5pt solid #CBD5E1;
+        padding-bottom: 2.5mm;
+        margin-bottom: 3.5mm;
+        vertical-align: bottom;
+      }
+      @bottom-left {
+        content: "SQLite 公式定义、实时监视与 Python 计算引擎";
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 7.8pt;
+        color: #94A3B8;
+        border-top: 0.5pt solid #E2E8F0;
+        padding-top: 2.5mm;
+        margin-top: 3.5mm;
+        vertical-align: top;
+      }
+      @bottom-right {
+        content: "第 " counter(page) " 页 / 共 " counter(pages) " 页";
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 8pt;
+        color: #475569;
+        border-top: 0.5pt solid #E2E8F0;
+        padding-top: 2.5mm;
+        margin-top: 3.5mm;
+        vertical-align: top;
+      }
+    }
+
+    /* 封面页不印页眉和页码 */
+    @page :first {
+      @top-left { content: none; border: none; }
+      @top-right { content: none; border: none; }
+      @bottom-left { content: none; border: none; }
+      @bottom-right { content: none; border: none; }
+    }
+
+    /* PDF 导出态直接套用纯白 A4 印刷样式 */
+    html[data-export="pdf"] {
+      --bg-page: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-subtle: #F8FAFC;
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-muted: #64748B;
+      --border: #DCE4F0;
+      --border-strong: #CBD5E1;
+      --accent: #1D4ED8;
+    }
     html[data-export="pdf"] .doc-topbar,
     html[data-export="pdf"] .doc-toc { display: none !important; }
     html[data-export="pdf"] .doc-layout {
@@ -624,23 +892,35 @@
       max-width: none;
       padding: 0;
     }
-    html[data-export="pdf"] .doc-section {
+    html[data-export="pdf"] .doc-main {
+      width: auto;
+      gap: 0;
+    }
+    html[data-export="pdf"] .a4-sheet {
+      border: 0;
       box-shadow: none;
-      border: 1px solid #DCE4F0;
-      margin-bottom: 14px;
-      padding: 18px 22px;
+      border-radius: 0;
     }
-
-    @media (max-width: 1024px) {
-      .doc-layout { grid-template-columns: 1fr; padding: 14px; }
-      .doc-toc { position: static; max-height: none; }
-      .cover-meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .feature-grid { grid-template-columns: 1fr; }
+    html[data-export="pdf"] .doc-cover {
+      height: 256mm;
+      min-height: 256mm;
+      padding: 10mm 4mm 6mm;
+      break-after: page;
+      page-break-after: always;
     }
-
-    @page {
-      size: A4;
-      margin: 13mm 13mm 15mm 13mm;
+    html[data-export="pdf"] .doc-print-toc {
+      min-height: auto;
+      padding: 2mm 0 0;
+      break-after: page;
+      page-break-after: always;
+    }
+    html[data-export="pdf"] .a4-body-sheet {
+      padding: 0;
+    }
+    html[data-export="pdf"] pre {
+      background: #F8FAFC;
+      color: #0F172A;
+      border: 1px solid #CBD5E1;
     }
 
     @media print {
@@ -648,38 +928,68 @@
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
-      body {
+      html, body {
         background: #FFFFFF !important;
         color: #0F172A !important;
-        font-size: 12px;
-        line-height: 1.55;
+        font-size: 10pt;
+        line-height: 1.6;
       }
       .doc-topbar, .doc-toc { display: none !important; }
       .doc-layout { display: block; max-width: none; padding: 0; }
-      .doc-main { gap: 14px; }
+      .doc-main { width: auto; gap: 0; }
+      .a4-sheet {
+        background: #FFFFFF !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+      }
       .doc-cover {
-        border-radius: 10px;
-        padding: 24px 26px;
-        box-shadow: none;
+        height: 256mm !important;
+        min-height: 256mm !important;
+        padding: 10mm 4mm 6mm !important;
+        border-top: 5px solid #1D4ED8 !important;
         break-after: page;
+        page-break-after: always;
       }
+      .doc-print-toc {
+        min-height: auto !important;
+        padding: 2mm 0 0 !important;
+        break-after: page;
+        page-break-after: always;
+      }
+      .a4-body-sheet { padding: 0 !important; }
       .doc-section {
-        box-shadow: none;
-        border: 1px solid #DCE4F0;
-        padding: 16px 18px;
-        margin-bottom: 12px;
+        border-bottom: 0;
+        margin: 0 0 10mm;
+        padding: 0;
       }
-      .doc-section h2 { font-size: 17px; break-after: avoid; }
-      .doc-section h3 { font-size: 14px; break-after: avoid; }
-      .example-head { break-after: avoid; }
+      #sec-tutorials, #sec-schema-api, #sec-summary {
+        break-before: page;
+        page-break-before: always;
+      }
+      .doc-section h2 { font-size: 13.5pt; break-after: avoid; page-break-after: avoid; }
+      .doc-section h3 { font-size: 11pt; break-after: avoid; page-break-after: avoid; }
+      .example-head { break-after: avoid; page-break-after: avoid; }
+      .example-body > p:first-child { break-after: avoid; page-break-after: avoid; }
+      .example-card + .example-card { break-before: page; page-break-before: always; }
       .doc-figure, .step-block, pre, .callout, .arch-box, .feature-card {
         break-inside: avoid;
         page-break-inside: avoid;
       }
-      .step-block { background: #F8FAFC !important; }
-      table.doc-table { font-size: 11px; }
+      .step-block { background: #F8FAFC !important; border-color: #CBD5E1 !important; }
+      pre {
+        background: #F8FAFC !important;
+        color: #0F172A !important;
+        border: 1px solid #CBD5E1 !important;
+      }
+      code {
+        background: #F1F5F9 !important;
+        color: #1E3A8A !important;
+      }
+      pre code { background: transparent !important; color: #0F172A !important; }
+      table.doc-table { font-size: 8.8pt; }
       table.doc-table thead { display: table-header-group; }
-      table.doc-table tr { break-inside: avoid; }
+      table.doc-table tr { break-inside: avoid; page-break-inside: avoid; }
     }
   </style>
 </head>
@@ -689,7 +999,7 @@
     <div class="doc-brand">
       <span class="doc-brand-logo" aria-hidden="true">∑</span>
       <span class="doc-brand-title">Formula Studio · 软件使用说明书</span>
-      <span class="doc-brand-ver">v0.1.0</span>
+      <span class="doc-brand-ver">v0.1.0 · A4</span>
     </div>
     <div class="doc-actions">
       <button type="button" class="doc-btn" id="btnToggleReadTheme" title="切换浅色 / 暗色阅读模式">
@@ -702,11 +1012,11 @@
       </a>
       <a href="/api/manual/download?format=pdf" download="Formula_Studio_Manual.pdf" class="doc-btn is-primary only-online">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><polyline points="9 15 12 18 15 15"/></svg>
-        <span>下载 PDF</span>
+        <span>下载 A4 PDF</span>
       </a>
       <button type="button" class="doc-btn" onclick="window.print()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-        <span>打印</span>
+        <span>A4 打印</span>
       </button>
       <a href="/definitions" class="doc-btn only-online">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
@@ -736,6 +1046,7 @@
             <li><a href="#sec-topbar">4.1 顶栏按钮说明</a></li>
             <li><a href="#sec-sidebar">4.2 侧边栏常用操作</a></li>
             <li><a href="#sec-themes">4.3 配色主题与中/英/俄切换</a></li>
+            <li><a href="#sec-auth">4.4 角色权限与只读值班锁</a></li>
           </ul>
         </li>
         <li><a href="#sec-dashboard">5. 大屏总览页</a></li>
@@ -746,6 +1057,7 @@
             <li><a href="#sec-def-editor">6.2 Python 代码编辑器</a></li>
             <li><a href="#sec-def-binding">6.3 把变量绑到数据库字段</a></li>
             <li><a href="#sec-def-whatif">6.4 校核、试算与 What-If</a></li>
+            <li><a href="#sec-def-versions">6.5 版本历史与代码对比回滚</a></li>
           </ul>
         </li>
         <li>
@@ -754,6 +1066,8 @@
             <li><a href="#sec-mon-trend">7.1 监视列表与趋势曲线</a></li>
             <li><a href="#sec-mon-vector">7.2 执行日志与向量逐行对照</a></li>
             <li><a href="#sec-deps">7.3 公式依赖图与冲突排查</a></li>
+            <li><a href="#sec-perf">7.4 计算性能排行与慢计算告警</a></li>
+            <li><a href="#sec-events">7.5 事件触发驱动与测点监听</a></li>
           </ul>
         </li>
         <li><a href="#sec-syntax">8. Python 公式写法与向量规则</a></li>
@@ -775,36 +1089,167 @@
       </ul>
     </aside>
 
-    <!-- 右侧说明书正文 -->
+    <!-- 右侧标准 A4 纸张说明书正文 -->
     <main class="doc-main">
-      <!-- 封面 -->
-      <section class="doc-cover">
-        <span class="cover-kicker">FORMULA STUDIO · USER MANUAL</span>
-        <h1>Formula Studio 软件使用说明书</h1>
-        <p class="cover-desc">
-          一套直接操作多级 SQLite 实时库的公式定义、Python 计算与实时监视工具。
-          本说明书按实际使用顺序编排，涵盖项目来由、安装启动、界面每个按钮的用法、7 个手把手案例（每一步都配了真实操作截图）、数据库表结构、接口清单和排错办法。
-        </p>
-        <div class="cover-meta-grid">
-          <div class="cover-meta-card">
-            <div class="cover-meta-label">软件版本</div>
-            <div class="cover-meta-val">v0.1.0</div>
+      <!-- 第 1 页：独立 A4 封面 -->
+      <section class="a4-sheet doc-cover">
+        <div class="cover-top-bar">
+          <div class="cover-brand-mark">
+            <span class="cover-logo-box" aria-hidden="true">∑</span>
+            <span class="cover-brand-name">FORMULA STUDIO</span>
           </div>
-          <div class="cover-meta-card">
-            <div class="cover-meta-label">运行环境</div>
-            <div class="cover-meta-val">Python &ge; 3.10 · FastAPI</div>
+          <span class="cover-doc-code">DOC-FS-UM-010 · A4</span>
+        </div>
+
+        <div class="cover-center">
+          <span class="cover-kicker">USER MANUAL · A4 PRINT EDITION</span>
+          <h1>Formula Studio<br />软件使用说明书</h1>
+          <p class="cover-subtitle">多级 SQLite 实时库公式定义、Python 计算与实时监视工作台</p>
+          <p class="cover-desc">
+            本说明书按实际使用顺序编排，涵盖项目来由、安装启动、界面每个按钮的用法、7 个手把手实战案例（共 23 步每步配真实操作截图）、数据库表结构、接口清单、排错办法与项目总结。文档采用标准 A4 竖版版心排版，支持在线阅读、离线 HTML 留存以及直接 A4 打印或导出 PDF 装订。
+          </p>
+
+          <div class="cover-meta-grid">
+            <div class="cover-meta-card">
+              <div class="cover-meta-label">软件版本</div>
+              <div class="cover-meta-val">v0.1.0</div>
+            </div>
+            <div class="cover-meta-card">
+              <div class="cover-meta-label">版式规格</div>
+              <div class="cover-meta-val">ISO A4（210 × 297 mm）</div>
+            </div>
+            <div class="cover-meta-card">
+              <div class="cover-meta-label">运行环境</div>
+              <div class="cover-meta-val">Python &ge; 3.10 · FastAPI</div>
+            </div>
+            <div class="cover-meta-card">
+              <div class="cover-meta-label">界面外观 / 语言</div>
+              <div class="cover-meta-val">16 套配色 · 中 / 英 / 俄</div>
+            </div>
+            <div class="cover-meta-card">
+              <div class="cover-meta-label">默认服务地址</div>
+              <div class="cover-meta-val">http://127.0.0.1:8879</div>
+            </div>
+            <div class="cover-meta-card">
+              <div class="cover-meta-label">内含实机操作图</div>
+              <div class="cover-meta-val">12 章 · 39 幅实机截图</div>
+            </div>
           </div>
-          <div class="cover-meta-card">
-            <div class="cover-meta-label">界面外观 / 语言</div>
-            <div class="cover-meta-val">16 套配色 · 中/英/俄</div>
-          </div>
-          <div class="cover-meta-card">
-            <div class="cover-meta-label">默认访问地址</div>
-            <div class="cover-meta-val">127.0.0.1:8879</div>
-          </div>
+        </div>
+
+        <div class="cover-footer">
+          <span>Formula Studio 项目组编制</span>
+          <span>适用于 SCADA / EMS / PAS 实时库二次计算场景</span>
         </div>
       </section>
 
+      <!-- 第 2 页：独立 A4 纸面目录页 -->
+      <section class="a4-sheet doc-print-toc" aria-label="印刷版目录">
+        <h2 class="print-toc-title">目 录 <span>CONTENTS</span></h2>
+        <div class="print-toc-grid">
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-background"><span class="print-toc-num">第 1 章</span>项目背景、设计目的与产品特征</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-bg-why">1.1 项目背景</a></li>
+              <li><a href="#sec-bg-goal">1.2 设计目的</a></li>
+              <li><a href="#sec-bg-features">1.3 产品特征</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-architecture"><span class="print-toc-num">第 2 章</span>整体结构与计算流程</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-architecture">系统三层结构与单次执行 5 步流程</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-install"><span class="print-toc-num">第 3 章</span>安装与启动</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-install">3.1 安装依赖与 3.2 启动服务</a></li>
+              <li><a href="#sec-install">3.3 常用参数与 3.4 常用页面地址</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-shell"><span class="print-toc-num">第 4 章</span>界面布局、侧边栏与外观</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-topbar">4.1 顶栏按钮 · 4.2 侧边栏 · 4.3 配色与多语言</a></li>
+              <li><a href="#sec-auth">4.4 角色权限与只读值班锁</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-dashboard"><span class="print-toc-num">第 5 章</span>大屏总览页</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-dashboard">5.1 顶部指标 · 5.2 数据流向 · 5.3 实时动态</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-definitions"><span class="print-toc-num">第 6 章</span>公式定义工作台</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-def-list">6.1 公式列表 · 6.2 代码编辑 · 6.3 变量绑定</a></li>
+              <li><a href="#sec-def-whatif">6.4 校核与 What-If · 6.5 版本对比与一键回滚</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-monitor"><span class="print-toc-num">第 7 章</span>实时监视与依赖排查</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-mon-trend">7.1 趋势曲线 · 7.2 日志对照 · 7.3 依赖排查</a></li>
+              <li><a href="#sec-perf">7.4 性能排行与慢告警 · 7.5 事件触发与变位监听</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-syntax"><span class="print-toc-num">第 8 章</span>Python 公式写法与向量规则</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-syntax">8.1 变量角色 · 8.2 统一向量模型 · 8.3 质量位联动</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-tutorials"><span class="print-toc-num">第 9 章</span>手把手示例教学（7 案例 · 23 步图解）</a>
+            <ul class="print-toc-subs">
+              <li><a href="#ex-1">示例 1：母线视在功率与功率因数（5 步）</a></li>
+              <li><a href="#ex-2">示例 2：全站母线电压标幺值（3 步）</a></li>
+              <li><a href="#ex-3">示例 3：机组效率与跨库损耗汇总（3 步）</a></li>
+              <li><a href="#ex-4">示例 4：可读写一阶低通滤波（3 步）</a></li>
+              <li><a href="#ex-5">示例 5：三级级联与优先级倒挂排查（4 步）</a></li>
+              <li><a href="#ex-6">示例 6：What-If 模拟越限告警（3 步）</a></li>
+              <li><a href="#ex-7">示例 7：命令行后台跑与 Python 调用（2 步）</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-schema-api"><span class="print-toc-num">第 10 章</span>数据表结构与接口速查</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-schema-api">10.1 formula.db 五张核心表 · 10.2 REST API 清单</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-faq"><span class="print-toc-num">第 11 章</span>常见问题排查</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-faq">NOOP 说明 · 路径越权 · 报错行号定位 · 离线/PDF 导出</a></li>
+            </ul>
+          </div>
+
+          <div class="print-toc-group">
+            <a class="print-toc-main" href="#sec-summary"><span class="print-toc-num">第 12 章</span>项目总结</a>
+            <ul class="print-toc-subs">
+              <li><a href="#sec-summary">12.1 当前成果 · 12.2 适用边界 · 12.3 后续方向</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="print-toc-note">
+          打印提示：使用浏览器直接打印（Ctrl+P）时，请在打印设置中保持纸张为 <strong>A4（纵向）</strong>、缩放为 <strong>100% / 默认</strong>，并勾选「背景图形」即可获得与官方 PDF 导出完全一致的纸质排版效果。
+        </div>
+      </section>
+
+      <!-- 第 3 页起：A4 正文连续纸面 -->
+      <div class="a4-sheet a4-body-sheet">
       <!-- ==================== 第 1 章：项目背景、设计目的与产品特征 ==================== -->
       <section class="doc-section" id="sec-background">
         <h2><span class="sec-num">1</span>项目背景、设计目的与产品特征</h2>
@@ -986,7 +1431,8 @@ python -m formula `
               <tr><td><code>--workspace-root</code> / <code>FORMULA_WORKSPACE_ROOT</code></td><td><code>D:\codex\workspace</code></td><td>业务 SQLite 数据库所在的顶层目录。出于安全限制，软件只能读写这个目录树下面的库文件。</td></tr>
               <tr><td><code>--formula-db</code> / <code>FORMULA_DB_PATH</code></td><td><code>...\sqldb\formula\formula.db</code></td><td>存放公式定义和计算历史的库文件。第一次启动如果文件不存在，程序会自动创建目录并建好表。</td></tr>
               <tr><td><code>--no-scheduler</code></td><td>不传（默认开启）</td><td>加上后，启动时不自动跑后台周期计算，后面可以随时在网页右上角手动点开。</td></tr>
-              <tr><td><code>--tick</code></td><td><code>1.0</code>（秒）</td><td>后台调度器每隔几秒检查一次哪些公式到了计算周期，最小 <code>0.2</code> 秒。</td></tr>
+              <tr><td><code>--tick</code></td><td><code>1.0</code>（秒）</td><td>后台调度器检查到期公式与监听测点变位的轮询间隔，最小 <code>0.2</code> 秒。</td></tr>
+              <tr><td><code>--auth-mode</code> / <code>FORMULA_AUTH_MODE</code></td><td><code>optional</code></td><td>权限模式：<code>optional</code>（默认，顶栏可一键切只读值班锁，解锁需工程师登录）、<code>required</code>（未登录默认只读）、<code>off</code>（关闭鉴权）。默认账号 <code>engineer/engineer123</code> 与 <code>viewer/viewer123</code>。</td></tr>
               <tr><td><code>FORMULA_PDF_BROWSER</code></td><td>自动找本机 Chrome / Edge</td><td>导出 PDF 说明书时用来渲染排版的浏览器路径，本机装了 Chrome 或 Edge 一般不用配。</td></tr>
             </tbody>
           </table>
@@ -1067,6 +1513,16 @@ python -m formula `
         <figure class="doc-figure">
           <img src="/static/manual_assets/12_dashboard_light_prefs.png" alt="浅色主题与语言切换弹窗" />
           <figcaption><span class="fig-tag">图 4</span>切到浅色主题并展开右上角「主题与语言」弹窗的效果。</figcaption>
+        </figure>
+
+        <h3 id="sec-auth">4.4 角色权限与只读值班锁</h3>
+        <p>
+          值班室经常有多人共用一台监控机，为了防止看画面时不小心点错修改或删掉线上公式，顶栏右侧内置了「角色与编辑权限」按钮（默认显示 <code>工程师</code>）。点开弹窗后，工程师可以一键点击<strong>「切为只读值班锁」</strong>，系统立刻切为 <code>只读值班</code> 模式：所有新建、修改、删除、保存、回滚、驱动写回、清空历史、调阈值和启停调度按钮都会自动锁定，后端接口也会同步拒绝写请求（返回 <code>403</code>），只保留看大屏、看曲线、只读试算与 What-If 模拟。需要修改配置时，再点角色按钮输入工程师账号密码（默认 <code>engineer / engineer123</code>）即可解锁，并支持在弹窗内随时改密。
+        </p>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/16_auth_role_lock.png" alt="只读值班锁与工程师登录解锁弹窗" />
+          <figcaption><span class="fig-tag">图 13</span>切换为「只读值班」锁定态并打开解锁弹窗，顶栏角色变琥珀锁且所有写操作自动禁用。</figcaption>
         </figure>
       </section>
 
@@ -1168,6 +1624,16 @@ python -m formula `
           <img src="/static/manual_assets/07_whatif_modal.png" alt="What-If 模拟输入试算弹窗" />
           <figcaption><span class="fig-tag">图 8</span>What-If 模拟输入试算：临时把有功设为 <code>180.5</code>、无功设为 <code>62.0</code>，立刻算出视在功率 <code>190.851</code> 和功率因数 <code>0.9458</code>。</figcaption>
         </figure>
+
+        <h3 id="sec-def-versions">6.5 版本历史、代码对比与一键回滚</h3>
+        <p>
+          每次新建、保存修改或回滚公式时，系统都会在 <code>formula_version_history</code> 里自动留一份完整快照（包含 Python 代码、变量绑定和优先级/周期等属性，每条公式默认留最近 100 版）。点击编辑器顶栏（或监视页检视器顶栏）的<strong>时钟图标（版本历史）</strong>，左边按倒序列出全部版本，右边以红绿行级高亮直观标出选中版本与当前生效版本改了哪几行代码、改了哪些属性；确认要恢复旧逻辑时，点右上角<strong>「回滚到此版本」</strong>并在二次确认框点确认即可一键回退（当前状态也会自动再存一版快照，随时可反悔）。
+        </p>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/13_versions_diff_modal.png" alt="公式版本历史与红绿逐行代码对比弹窗" />
+          <figcaption><span class="fig-tag">图 14</span>版本历史与代码对比弹窗：左侧浏览历史快照，右侧红绿逐行比对代码及优先级变更，支持一键安全回滚。</figcaption>
+        </figure>
       </section>
 
       <!-- ==================== 第 7 章：实时监视与依赖排查 ==================== -->
@@ -1222,6 +1688,26 @@ python -m formula `
         <figure class="doc-figure">
           <img src="/static/manual_assets/11_deps_modal.png" alt="公式读写依赖拓扑与优先级倒挂诊断" />
           <figcaption><span class="fig-tag">图 12</span>公式读写依赖拓扑图：红色虚线直观标出优先级倒挂的依赖边，右侧直接列出诊断卡片并支持点击跳转修复。</figcaption>
+        </figure>
+
+        <h3 id="sec-perf">7.4 计算性能排行与慢计算告警</h3>
+        <p>
+          公式变多后，个别写了复杂循环或大表扫描的脚本容易拖慢整轮调度。点击顶栏仪表图标（或大屏右上角慢计算微标、KPI 均值耗时）可打开<strong>「计算性能排行与慢计算告警」</strong>弹窗：系统按历史执行样本自动统计每条公式的均值、<strong>P95</strong>、最大耗时、慢计算次数和慢占比。只要有公式的 P95 或最近耗时超过告警阈值（默认 <code>50 ms</code>，工程师可在弹窗顶部随时调整并保存），顶栏仪表图标会亮琥珀色数字角标，监视列表的耗时列也会标黄提示；点排行表行尾的编辑图标可直接跳到对应脚本做优化。
+        </p>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/14_perf_ranking_modal.png" alt="计算性能排行与慢计算告警弹窗" />
+          <figcaption><span class="fig-tag">图 15</span>计算性能排行弹窗：阈值设为 <code>10 ms</code> 后立刻揪出 P95 为 <code>22.72 ms</code> 的慢计算公式并支持一键跳去优化。</figcaption>
+        </figure>
+
+        <h3 id="sec-events">7.5 事件触发驱动与 SQLite 测点变位监听</h3>
+        <p>
+          除了按固定秒数定时跑（周期模式），把公式的触发方式改成<strong>「触发」（<code>update_type=2</code>）</strong>即可接入事件驱动，支持两条通道：一是后台调度器自带的<strong>SQLite 变位监听</strong>，自动监控触发模式公式所读的源库文件与测点快照（文件没变时零 SQL 开销），一旦指定测点数值变位立刻驱动关联公式及受波及的下游级联公式算完写回；二是外部系统直接调 <code>POST /api/events/trigger</code> 主动推送测点变位消息。点顶栏脉冲图标（或大屏事件监听微标）可打开弹窗，随时开关自动监听、选测点或公式手动演练触发，并切换查看「触发流水」与「监听测点」。
+        </p>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/15_events_trigger_modal.png" alt="事件触发驱动与测点变位监听弹窗" />
+          <figcaption><span class="fig-tag">图 16</span>事件触发驱动弹窗：展示自动监听状态、手动演练触发栏，以及「库变位」与「外部事件」级联命中流水。</figcaption>
         </figure>
       </section>
 
@@ -1687,8 +2173,8 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
       <section class="doc-section" id="sec-schema-api">
         <h2><span class="sec-num">10</span>数据表结构与接口速查</h2>
 
-        <h3>10.1 <code>formula.db</code> 里的 5 张核心表</h3>
-        <p><code>formula.db</code> 启动时自动开启 SQLite WAL 模式，建好下面 5 张表（同时自动维护 <code>rtdb_schema_*</code> 中文表/列说明）：</p>
+        <h3>10.1 <code>formula.db</code> 里的核心数据表</h3>
+        <p><code>formula.db</code> 启动时自动开启 SQLite WAL 模式，建好下面 8 张核心表（同时自动维护 <code>rtdb_schema_*</code> 中文表/列说明）：</p>
         <div class="table-scroll">
           <table class="doc-table">
             <thead><tr><th>表名</th><th>主键</th><th>存什么内容</th></tr></thead>
@@ -1718,6 +2204,21 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
                 <td><code>history_id</code></td>
                 <td>计算历史流水（每条公式默认只留最近 500 条，防库文件无限变大）：记录每次的时间、状态、算前算后值、耗时、报错信息和变量快照。</td>
               </tr>
+              <tr>
+                <td><code>formula_version_history</code></td>
+                <td><code>version_id</code></td>
+                <td>公式版本快照（每条公式默认保留最近 100 版）：记录 <code>version_no</code>、<code>author</code>、<code>action</code>（创建/修改/回滚/基线）、<code>summary</code>、代码、变量绑定与属性快照，用于逐行 Diff 与一键回滚。</td>
+              </tr>
+              <tr>
+                <td><code>sys_auth_user</code></td>
+                <td><code>username</code></td>
+                <td>角色账号表：存储 <code>viewer</code>（只读值班）与 <code>engineer</code>（工程师）账号、加盐 <code>scrypt</code> 密码哈希与启停状态。</td>
+              </tr>
+              <tr>
+                <td><code>sys_formula_settings</code></td>
+                <td><code>setting_key</code></td>
+                <td>系统配置表：持久化慢计算告警阈值（<code>slow_threshold_ms</code>）与会话签名密钥等全局配置。</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -1729,6 +2230,10 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
             <tbody>
               <tr><td>系统与分类</td><td><code>GET /api/meta</code> · <code>GET/POST /api/types</code> · <code>PUT/DELETE /api/types/{id}</code> · <code>POST /api/types/{id}/clear</code></td><td>查元信息和调度状态；管理分类、保存排序、清空分类下公式。</td></tr>
               <tr><td>公式定义</td><td><code>GET/POST /api/formulas</code> · <code>GET/PUT/DELETE /api/formulas/{id}</code> · <code>POST /api/formulas/{id}/copy</code> · <code>POST /api/formulas/batch-enable</code></td><td>公式列表查询、增删改查、复制和批量启停。</td></tr>
+              <tr><td>版本回滚</td><td><code>GET /api/formulas/{id}/versions</code> · <code>GET /api/formulas/{id}/versions/diff</code> · <code>POST /api/formulas/{id}/versions/{vid}/rollback</code></td><td>查看历史版本快照、红绿逐行代码与绑定差异对比、一键回退到任意历史版本。</td></tr>
+              <tr><td>角色权限</td><td><code>GET /api/auth/me</code> · <code>POST /api/auth/login</code> · <code>POST /api/auth/lock-viewer</code> · <code>POST /api/auth/change-password</code></td><td>查询当前角色、工程师登录解锁、一键值班只读锁定、修改密码。</td></tr>
+              <tr><td>事件触发</td><td><code>POST /api/events/trigger</code> · <code>GET /api/events/recent</code> · <code>POST /api/events/watch/start|stop</code></td><td>接收外部测点变位消息级联触发公式、查看触发流水与监听测点、开关 SQLite 变位监听。</td></tr>
+              <tr><td>性能统计</td><td><code>GET /api/performance</code> · <code>PUT /api/settings/performance</code></td><td>按 P95/最大/均值/慢次数查看慢计算排行榜；设置并持久化慢计算告警阈值。</td></tr>
               <tr><td>备份还原</td><td><code>GET /api/export</code> · <code>POST /api/import</code></td><td>导出全部配置 JSON 包；按 <code>overwrite</code> 选项导入还原。</td></tr>
               <tr><td>校核与计算</td><td><code>POST /api/formulas/validate</code> · <code>POST /api/formulas/preview</code> · <code>POST /api/formulas/{id}/calc</code> · <code>POST /api/calc/all</code></td><td>静态校核、只读试算 / What-If 覆写、单条驱动写回、全量按优先级计算。</td></tr>
               <tr><td>代码辅助</td><td><code>POST /api/code/extract-vars</code> · <code>POST /api/code/rename-var</code></td><td>从代码里自动提取变量；安全同步改名。</td></tr>
@@ -1775,8 +2280,9 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
         </p>
         <ul>
           <li><strong>配置门槛降下来了</strong>：不用背表路径、不用记冷门公式语法，点鼠标选单元格、写标准 Python，一条公式就能覆盖整张表。</li>
-          <li><strong>上线心里有底了</strong>：写完先校核、再只读试算、拿 What-If 测一遍极端工况，最后再保存写回，大幅减少了把生产库写错的风险。</li>
-          <li><strong>出了错能顺着查</strong>：实时监视曲线、逐行向量对比、读写依赖拓扑图和报错行号定位串成了一条线，公式一多也能理得清谁影响谁。</li>
+          <li><strong>上线心里有底了</strong>：写完先校核、再只读试算、拿 What-If 测一遍极端工况；每次保存自动留存版本快照，改坏随时能逐行对比代码并一键回退。</li>
+          <li><strong>出了错能顺着查</strong>：实时监视曲线、逐行向量对比、读写依赖拓扑图、报错行号定位与 P95 慢计算排行串成了一条线，公式一多也能快速揪出异常与性能瓶颈。</li>
+          <li><strong>值班与自动化都照顾到了</strong>：支持「只读值班锁」与「工程师登录」两级角色防护防误操作；同时支持周期调度、外部事件 API 触发与 SQLite 测点变位自动监听。</li>
           <li><strong>部署足够轻量</strong>：不依赖外网、不依赖额外中间件，装好 Python 就能在单机或隔离局域网里跑起来，Web、CLI、SDK 按需选用。</li>
         </ul>
 
@@ -1792,12 +2298,12 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
         <h3>12.3 后续可以继续补强的方向</h3>
         <p>随着后面现场接入的公式越来越多，下面几件事值得按实际需求逐步加上：</p>
         <ul>
-          <li><strong>公式版本记录与回滚</strong>：保存公式时自动留一份历史快照，改坏逻辑时能像对比代码一样一眼看出改了哪行并一键回退。</li>
-          <li><strong>按角色区分查看与编辑权限</strong>：如果多个人共用一台值班机，可以加上只读值班账号和工程师编辑账号的区分，避免误点修改或删除。</li>
-          <li><strong>事件触发驱动</strong>：目前以周期调度和手动驱动为主，后续可以接外部消息或库变更通知，做到指定测点一变位就立刻触发关联公式计算。</li>
-          <li><strong>更细的计算性能统计</strong>：针对运行时间较长的公式增加慢计算排行和告警阈值，方便提前发现写得不够高效的脚本。</li>
+          <li><strong>常用公式模板库</strong>：把视在功率、功率因数、母线标幺值、低通滤波、电量累加等高频场景沉淀为可一键套用的模板。</li>
+          <li><strong>完整操作审计导出</strong>：把登录切换、公式增删改、版本回滚、批量启停等关键动作统一记录并支持按时间导出审计报表。</li>
+          <li><strong>消息总线直连</strong>：在现有 HTTP 事件触发和 SQLite 文件变位监听之外，按需对接 MQTT / Redis / Kafka 等实时消息通道。</li>
         </ul>
       </section>
+      </div><!-- /.a4-body-sheet -->
     </main>
   </div>
 

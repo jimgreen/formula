@@ -220,7 +220,7 @@ def test_manual_page_and_downloads(tmp_path: Path):
             assert "项目背景、设计目的与产品特征" in r_page.text
             assert "项目总结" in r_page.text
             referenced = re.findall(r'/static/manual_assets/([^"\']+)', r_page.text)
-            assert len(referenced) >= 35, f"预期至少 35 张截图，实际 {len(referenced)}"
+            assert len(referenced) >= 39, f"预期至少 39 张截图，实际 {len(referenced)}"
             assets_dir = Path(__file__).resolve().parent.parent / "formula" / "web" / "manual_assets"
             for name in referenced:
                 assert (assets_dir / name).is_file(), f"缺少说明书截图资源: {name}"
@@ -230,7 +230,7 @@ def test_manual_page_and_downloads(tmp_path: Path):
             assert r_html.status_code == 200
             assert "attachment" in r_html.headers.get("content-disposition", "")
             assert "Formula_Studio_Manual.html" in r_html.headers.get("content-disposition", "")
-            assert r_html.text.count("data:image/png;base64,") >= 35
+            assert r_html.text.count("data:image/png;base64,") >= 39
             assert "/static/manual_assets/" not in r_html.text
 
             # 3. 高清矢量 PDF 下载（35 图完整渲染）
@@ -240,5 +240,338 @@ def test_manual_page_and_downloads(tmp_path: Path):
             assert "Formula_Studio_Manual.pdf" in r_pdf.headers.get("content-disposition", "")
             assert r_pdf.content.startswith(b"%PDF-")
             assert len(r_pdf.content) > 500_000
+
+    asyncio.run(_run())
+
+
+
+def test_formula_versions_diff_and_rollback(tmp_path: Path):
+    """验证公式保存自动生成历史快照、逐行代码 Diff 与一键回滚。"""
+    app = _make_app(tmp_path)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_create = await client.post(
+                "/api/formulas",
+                json={
+                    "code": "VER_DEMO",
+                    "name": "版本测试公式",
+                    "compute_order": 10,
+                    "formula_string": "y = [x1[0] * 2.0]",
+                    "operands": [
+                        {
+                            "slot_index": 1,
+                            "var_name": "y",
+                            "role": "write",
+                            "db_path": "realtime/scada/analog.db",
+                            "table_name": "yc",
+                            "pk": {"id": 1},
+                            "column_name": "s",
+                        },
+                        {
+                            "slot_index": 2,
+                            "var_name": "x1",
+                            "role": "read",
+                            "db_path": "realtime/scada/analog.db",
+                            "table_name": "yc",
+                            "pk": {"id": 1},
+                            "column_name": "p",
+                        },
+                    ],
+                },
+            )
+            assert r_create.status_code == 200
+            fid = r_create.json()["id"]
+
+            r_upd = await client.put(
+                f"/api/formulas/{fid}",
+                json={
+                    "compute_order": 25,
+                    "formula_string": "# 改坏后的逻辑\ny = [x1[0] * 9.9]",
+                },
+            )
+            assert r_upd.status_code == 200
+
+            r_vers = await client.get(f"/api/formulas/{fid}/versions")
+            assert r_vers.status_code == 200
+            versions = r_vers.json()["items"]
+            assert len(versions) == 2
+            v1 = versions[-1]
+            assert v1["version_no"] == 1
+            assert v1["action"] == "create"
+
+            r_diff = await client.get(
+                f"/api/formulas/{fid}/versions/diff",
+                params={"from_version_id": v1["version_id"]},
+            )
+            assert r_diff.status_code == 200
+            diff = r_diff.json()
+            assert diff["has_changes"] is True
+            assert diff["added_lines"] >= 2
+            assert diff["removed_lines"] >= 1
+            assert any(m["field"] == "compute_order" for m in diff["meta_changes"])
+
+            r_rb = await client.post(
+                f"/api/formulas/{fid}/versions/{v1['version_id']}/rollback"
+            )
+            assert r_rb.status_code == 200
+            rolled = r_rb.json()
+            assert rolled["formula_string"] == "y = [x1[0] * 2.0]"
+            assert rolled["compute_order"] == 10
+
+            r_vers2 = await client.get(f"/api/formulas/{fid}/versions")
+            assert len(r_vers2.json()["items"]) == 3
+            assert r_vers2.json()["items"][0]["action"] == "rollback"
+
+    asyncio.run(_run())
+
+
+def test_rbac_roles_and_auth_guards(tmp_path: Path):
+    """验证只读值班锁拦截写操作、工程师登录解锁与密码修改，以及 required 默认只读模式。"""
+    app = _make_app(tmp_path)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 1. optional 模式默认可编辑
+            me0 = (await client.get("/api/auth/me")).json()
+            assert me0["can_edit"] is True
+
+            # 2. 一键切为只读值班锁 -> 写接口全部 403，只读查询与试算放行
+            r_lock = await client.post("/api/auth/lock-viewer")
+            assert r_lock.status_code == 200
+            assert r_lock.json()["role"] == "viewer"
+            assert r_lock.json()["can_edit"] is False
+
+            assert (await client.post("/api/formulas", json={"code": "BLOCKED"})).status_code == 403
+            assert (await client.post("/api/calc/all")).status_code == 403
+            assert (await client.put("/api/settings/performance", json={"slow_threshold_ms": 20})).status_code == 403
+            assert (await client.get("/api/formulas")).status_code == 200
+
+            # 3. 错误密码拒绝，工程师登录成功解锁并支持改密
+            assert (
+                await client.post("/api/auth/login", json={"username": "engineer", "password": "wrong"})
+            ).status_code == 401
+            r_login = await client.post(
+                "/api/auth/login", json={"username": "engineer", "password": "engineer123"}
+            )
+            assert r_login.status_code == 200
+            assert r_login.json()["can_edit"] is True
+
+            r_pwd = await client.post(
+                "/api/auth/change-password",
+                json={"old_password": "engineer123", "new_password": "eng_new_2026"},
+            )
+            assert r_pwd.status_code == 200
+            assert (
+                await client.post("/api/auth/login", json={"username": "engineer", "password": "eng_new_2026"})
+            ).status_code == 200
+
+    asyncio.run(_run())
+
+    # 4. required 模式未登录默认只读
+    app_req = create_app(
+        formula_db=tmp_path / "req_formula.db",
+        workspace_root=tmp_path,
+        enable_scheduler=False,
+        auth_mode="required",
+    )
+
+    async def _run_req():
+        transport = httpx.ASGITransport(app=app_req)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            me = (await client.get("/api/auth/me")).json()
+            assert me["role"] == "viewer"
+            assert me["can_edit"] is False
+            assert (await client.post("/api/formulas", json={"code": "DENIED"})).status_code == 403
+
+    asyncio.run(_run_req())
+
+
+def test_event_driven_api_and_db_watcher(tmp_path: Path):
+    """验证外部测点事件触发级联计算，以及 SQLite 测点变位自动监听触发。"""
+    app = _make_app(tmp_path)
+    demo_db = tmp_path / "ws" / "sub" / "nested" / "demo.db"
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 上游触发模式公式 (update_type=2)：读 a 算 b = a * 2
+            r1 = await client.post(
+                "/api/formulas",
+                json={
+                    "code": "EVT_UP",
+                    "name": "事件上游公式",
+                    "update_type": 2,
+                    "compute_order": 10,
+                    "formula_string": "b = [a[0] * 2.0]",
+                    "operands": [
+                        {
+                            "slot_index": 1,
+                            "var_name": "a",
+                            "role": "read",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "a",
+                        },
+                        {
+                            "slot_index": 2,
+                            "var_name": "b",
+                            "role": "write",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "b",
+                        },
+                    ],
+                },
+            )
+            assert r1.status_code == 200
+
+            # 下游级联公式：读 b 算 total = b + 1
+            r2 = await client.post(
+                "/api/formulas",
+                json={
+                    "code": "EVT_DOWN",
+                    "name": "事件级联下游",
+                    "update_type": 1,
+                    "compute_order": 20,
+                    "formula_string": "total = [b[0] + 1.0]",
+                    "operands": [
+                        {
+                            "slot_index": 1,
+                            "var_name": "b",
+                            "role": "read",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "b",
+                        },
+                        {
+                            "slot_index": 2,
+                            "var_name": "total",
+                            "role": "write",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "total",
+                        },
+                    ],
+                },
+            )
+            assert r2.status_code == 200
+
+            # 1. API 外部事件触发 -> 自动级联算出 EVT_UP 与 EVT_DOWN
+            r_trig = await client.post(
+                "/api/events/trigger",
+                json={
+                    "points": [
+                        {
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "a",
+                        }
+                    ],
+                    "cascade": True,
+                    "write_back": True,
+                },
+            )
+            assert r_trig.status_code == 200
+            trig = r_trig.json()
+            assert trig["matched_codes"] == ["EVT_UP", "EVT_DOWN"]
+            assert trig["succeeded"] == 2
+
+            # 2. SQLite 变位监听器：先建立基线 -> 改库 -> 轮询立刻自动触发
+            sched = app.state.scheduler
+            assert sched.poll_db_changes(force_read=True) is None  # 首次建基线
+
+            conn = sqlite3.connect(demo_db)
+            conn.execute("UPDATE meter SET a = 25.0 WHERE id = 1")
+            conn.commit()
+            conn.close()
+
+            evt = sched.poll_db_changes(force_read=True)
+            assert evt is not None
+            assert evt["source"] == "db_change"
+            assert evt["matched_codes"] == ["EVT_UP", "EVT_DOWN"]
+            assert evt["succeeded"] == 2
+
+            # 确认数据库已按级联结果更新：a=25 -> b=50 -> total=51
+            conn = sqlite3.connect(demo_db)
+            row = conn.execute("SELECT b, total FROM meter WHERE id = 1").fetchone()
+            conn.close()
+            assert row[0] == 50.0 and row[1] == 51.0
+
+            r_recent = await client.get("/api/events/recent")
+            assert r_recent.status_code == 200
+            assert len(r_recent.json()["items"]) >= 2
+            assert len(r_recent.json()["watched_bindings"]) >= 1
+
+    asyncio.run(_run())
+
+
+def test_performance_stats_and_slow_threshold(tmp_path: Path):
+    """验证 P95/最大/均值性能聚合统计与慢计算告警阈值持久化联动。"""
+    app = _make_app(tmp_path)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_create = await client.post(
+                "/api/formulas",
+                json={
+                    "code": "PERF_SLOW",
+                    "name": "性能统计测试",
+                    "formula_string": "import time\ntime.sleep(0.015)\ny = [x1[0] + 1.0]",
+                    "operands": [
+                        {
+                            "slot_index": 1,
+                            "var_name": "y",
+                            "role": "write",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "total",
+                        },
+                        {
+                            "slot_index": 2,
+                            "var_name": "x1",
+                            "role": "read",
+                            "db_path": "sub/nested/demo.db",
+                            "table_name": "meter",
+                            "pk": {"id": 1},
+                            "column_name": "a",
+                        },
+                    ],
+                },
+            )
+            fid = r_create.json()["id"]
+            for _ in range(3):
+                rc = await client.post(f"/api/formulas/{fid}/calc", json={"write_back": True})
+                assert rc.status_code == 200
+                assert rc.json()["ok"] is True
+
+            # 将慢阈值调为 5ms，应立刻标记为慢计算
+            r_set = await client.put("/api/settings/performance", json={"slow_threshold_ms": 5.0})
+            assert r_set.status_code == 200
+            assert r_set.json()["slow_threshold_ms"] == 5.0
+
+            r_perf = await client.get("/api/performance", params={"sort_by": "p95_ms"})
+            assert r_perf.status_code == 200
+            perf = r_perf.json()
+            assert perf["summary"]["threshold_ms"] == 5.0
+            assert perf["summary"]["slow_formulas"] >= 1
+            top = perf["items"][0]
+            assert top["code"] == "PERF_SLOW"
+            assert top["sample_count"] == 3
+            assert top["p95_ms"] >= 5.0
+            assert top["is_slow"] is True
+
+            r_mon = await client.get("/api/monitor")
+            assert r_mon.json()["summary"]["slow_formulas"] >= 1
+            assert r_mon.json()["formulas"][0]["runtime"]["is_slow"] is True
 
     asyncio.run(_run())

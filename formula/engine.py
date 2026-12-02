@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import FormulaConfig
+from .config import FormulaConfig, normalize_relative_db_path
 from .parser import (
     FormulaEvalError,
     FormulaSyntaxError,
@@ -171,6 +172,9 @@ class FormulaEngine:
         self._db_writer: Callable[..., VectorWriteResult] = db_writer or write_vector
         self.change_tol: float = max(0.0, float(change_tol))
         self._calc_lock = threading.RLock()
+        self._event_lock = threading.Lock()
+        self._event_seq: int = 0
+        self._event_log: deque[dict[str, Any]] = deque(maxlen=120)
 
     @property
     def workspace_root(self) -> Path:
@@ -1108,6 +1112,25 @@ class FormulaEngine:
         elif status_filter and status_filter != "all":
             filtered = [f for f in filtered if f["runtime"]["status"] == status_filter]
 
+        perf = self.store.get_performance_stats(limit=max(1, total))
+        perf_by_fid = {item["formula_id"]: item for item in perf["items"]}
+        slow_thr = float(perf["summary"]["threshold_ms"])
+        for f in filtered:
+            p = perf_by_fid.get(f["id"])
+            if p is not None:
+                f["runtime"]["p95_ms"] = p["p95_ms"]
+                f["runtime"]["max_ms"] = p["max_ms"]
+                f["runtime"]["avg_ms"] = p["avg_ms"]
+                f["runtime"]["slow_count"] = p["slow_count"]
+                f["runtime"]["is_slow"] = p["is_slow"]
+            else:
+                dur = f["runtime"].get("duration_ms")
+                f["runtime"]["p95_ms"] = dur
+                f["runtime"]["max_ms"] = dur
+                f["runtime"]["avg_ms"] = dur
+                f["runtime"]["slow_count"] = 0
+                f["runtime"]["is_slow"] = bool(dur is not None and float(dur) >= slow_thr)
+
         return {
             "revision": self.store.revision,
             "summary": {
@@ -1120,6 +1143,9 @@ class FormulaEngine:
                 "written": written_cnt,
                 "avg_duration_ms": avg_ms,
                 "last_run_at": last_run_at,
+                "slow_threshold_ms": slow_thr,
+                "slow_formulas": int(perf["summary"]["slow_formulas"]),
+                "global_p95_ms": float(perf["summary"]["global_p95_ms"]),
             },
             "formulas": filtered,
         }
@@ -1274,6 +1300,7 @@ class FormulaEngine:
                 }
             )
 
+        perf = self.store.get_performance_stats(limit=max(1, total))
         return {
             "revision": self.store.revision,
             "summary": {
@@ -1291,11 +1318,238 @@ class FormulaEngine:
                 "db_total": len(all_dbs),
                 "dep_edges": len(deps["edges"]),
                 "dep_alerts": int(deps["alert_count"]),
+                "slow_threshold_ms": float(perf["summary"]["threshold_ms"]),
+                "slow_formulas": int(perf["summary"]["slow_formulas"]),
+                "global_p95_ms": float(perf["summary"]["global_p95_ms"]),
             },
             "source_dbs": source_dbs,
             "target_apps": target_apps,
             "categories": categories[:4],
             "recent_logs": recent_logs,
+        }
+
+    # -------------------- 版本快照、性能统计与事件触发驱动 --------------------
+
+    def list_formula_versions(self, formula_id: int, limit: int = 50) -> list[dict[str, Any]]:
+        return self.store.list_formula_versions(formula_id, limit=limit)
+
+    def diff_formula_versions(
+        self,
+        formula_id: int,
+        *,
+        from_version_id: int,
+        to_version_id: int | None = None,
+    ) -> dict[str, Any]:
+        return self.store.diff_formula_versions(
+            formula_id, from_version_id=from_version_id, to_version_id=to_version_id
+        )
+
+    def rollback_formula_version(
+        self, formula_id: int, version_id: int, *, author: str = "engineer"
+    ) -> dict[str, Any]:
+        return self.store.rollback_formula_version(formula_id, version_id, author=author)
+
+    def get_performance_stats(
+        self,
+        *,
+        threshold_ms: float | None = None,
+        limit: int = 100,
+        sort_by: str = "p95_ms",
+    ) -> dict[str, Any]:
+        return self.store.get_performance_stats(
+            threshold_ms=threshold_ms, limit=limit, sort_by=sort_by
+        )
+
+    def get_slow_threshold_ms(self) -> float:
+        return self.store.get_slow_threshold_ms()
+
+    def set_slow_threshold_ms(self, threshold_ms: float) -> float:
+        return self.store.set_slow_threshold_ms(threshold_ms)
+
+    def list_watched_trigger_bindings(self) -> list[dict[str, Any]]:
+        """返回所有已启用且处于「触发 (update_type=2)」模式公式所读取的源测点列表。"""
+        formulas = self.store.list_formulas(enabled=True)
+        bindings: list[dict[str, Any]] = []
+        for f in formulas:
+            if int(f.get("update_type", 1)) != 2:
+                continue
+            for op in f.get("operands") or []:
+                role = normalize_role(op.get("role"), default="read")
+                if role not in ("read", "readwrite"):
+                    continue
+                dbp = str(op.get("db_path") or "").strip()
+                tbl = str(op.get("table_name") or "").strip()
+                col = str(op.get("column_name") or "").strip()
+                if not (dbp and tbl and col):
+                    continue
+                bindings.append(
+                    {
+                        "formula_id": f["id"],
+                        "code": f["code"],
+                        "name": f["name"],
+                        "var_name": op.get("var_name", ""),
+                        "db_path": dbp,
+                        "table_name": tbl,
+                        "pk": op.get("pk") or {},
+                        "column_name": col,
+                        "default_value": op.get("default_value"),
+                    }
+                )
+        return bindings
+
+    def get_recent_events(self, limit: int = 50) -> list[dict[str, Any]]:
+        lim = min(max(1, int(limit)), 120)
+        with self._event_lock:
+            return list(self._event_log)[:lim]
+
+    def _point_matches_operand(self, pt: dict[str, Any], op: dict[str, Any]) -> bool:
+        """判断事件上报的测点/表变更是否命中某个公式的读/可读写操作数。"""
+        op_db = str(op.get("db_path") or "").strip().replace("\\", "/")
+        op_tbl = str(op.get("table_name") or "").strip()
+        op_col = str(op.get("column_name") or "").strip()
+        if not (op_db and op_tbl):
+            return False
+
+        pt_db = str(pt.get("db_path") or "").strip()
+        if pt_db:
+            try:
+                pt_db_norm = normalize_relative_db_path(pt_db, self.workspace_root)
+            except ValueError:
+                pt_db_norm = pt_db.replace("\\", "/")
+            if pt_db_norm != op_db and Path(pt_db_norm).name != Path(op_db).name:
+                return False
+
+        pt_tbl = str(pt.get("table_name") or "").strip()
+        if pt_tbl and pt_tbl.lower() != op_tbl.lower():
+            return False
+
+        pt_col = str(pt.get("column_name") or "").strip()
+        if pt_col and pt_col.lower() != op_col.lower():
+            return False
+
+        pt_pk = pt.get("pk")
+        if isinstance(pt_pk, dict) and pt_pk:
+            return self._selectors_overlap(pt_pk, op.get("pk"))
+        return True
+
+    def trigger_by_events(
+        self,
+        *,
+        points: list[dict[str, Any]] | None = None,
+        formula_codes: list[str] | None = None,
+        source: str = "api_event",
+        cascade: bool = True,
+        write_back: bool = True,
+        only_enabled: bool = True,
+        only_trigger_type: bool = False,
+    ) -> dict[str, Any]:
+        """根据外部测点变位消息或 SQLite 监听变更，精准触发关联公式及下游级联计算。"""
+        started = time.perf_counter()
+        all_formulas = self.store.list_formulas(enabled=True if only_enabled else None)
+        by_id = {f["id"]: f for f in all_formulas}
+        by_code = {f["code"]: f for f in all_formulas}
+        pts = [p for p in (points or []) if isinstance(p, dict)]
+        codes = [str(c).strip() for c in (formula_codes or []) if str(c).strip()]
+
+        seed_ids: set[int] = set()
+        for c in codes:
+            f = by_code.get(c)
+            if f is not None:
+                seed_ids.add(f["id"])
+
+        if pts:
+            for f in all_formulas:
+                if only_trigger_type and int(f.get("update_type", 1)) != 2:
+                    continue
+                for op in f.get("operands") or []:
+                    role = normalize_role(op.get("role"), default="read")
+                    if role not in ("read", "readwrite"):
+                        continue
+                    if any(self._point_matches_operand(pt, op) for pt in pts):
+                        seed_ids.add(f["id"])
+                        break
+
+        target_ids: set[int] = set(seed_ids)
+        if cascade and seed_ids:
+            deps = self.analyze_dependencies(only_enabled=only_enabled)
+            adj: dict[int, list[int]] = {}
+            for e in deps["edges"]:
+                adj.setdefault(e["from_id"], []).append(e["to_id"])
+            queue = list(seed_ids)
+            while queue:
+                cur = queue.pop(0)
+                for nxt in adj.get(cur, []):
+                    if nxt in by_id and nxt not in target_ids:
+                        target_ids.add(nxt)
+                        queue.append(nxt)
+
+        ordered = sorted(
+            (by_id[fid] for fid in target_ids if fid in by_id),
+            key=lambda x: (int(x["compute_order"]), int(x["id"])),
+        )
+
+        results: list[CalcResult] = []
+        records_to_save: list[dict[str, Any]] = []
+        succeeded = 0
+        failed = 0
+        written_cnt = 0
+        with self._calc_lock:
+            io_cache = SQLiteIOCache()
+            try:
+                for f in ordered:
+                    res = self._execute_formula_dict(
+                        f, write_back=write_back, record_history=False, io_cache=io_cache
+                    )
+                    results.append(res)
+                    if res.ok:
+                        succeeded += 1
+                    else:
+                        failed += 1
+                    if res.written:
+                        written_cnt += 1
+                    records_to_save.append(
+                        {
+                            "formula_id": res.formula_id,
+                            "status": res.status,
+                            "run_at": res.run_at,
+                            "epoch_ms": res.epoch_ms,
+                            "duration_ms": res.duration_ms,
+                            "prev_output": res.prev_output,
+                            "output_value": res.output_value,
+                            "write_back": res.written,
+                            "operand_snapshot": [op.to_dict() for op in res.operands],
+                            "error_message": res.error,
+                        }
+                    )
+            finally:
+                io_cache.close()
+
+        if records_to_save:
+            self.store.record_calc_results_batch(records_to_save)
+
+        dur_ms = round((time.perf_counter() - started) * 1000.0, 3)
+        now = _now_iso()
+        with self._event_lock:
+            self._event_seq += 1
+            event_record = {
+                "event_id": self._event_seq,
+                "triggered_at": now,
+                "source": source,
+                "points": pts[:10],
+                "point_count": len(pts),
+                "seed_codes": [by_id[fid]["code"] for fid in sorted(seed_ids) if fid in by_id],
+                "matched_codes": [f["code"] for f in ordered],
+                "total": len(ordered),
+                "succeeded": succeeded,
+                "failed": failed,
+                "written": written_cnt,
+                "duration_ms": dur_ms,
+            }
+            self._event_log.appendleft(event_record)
+
+        return {
+            **event_record,
+            "results": [r.to_dict() for r in results],
         }
 
 

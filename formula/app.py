@@ -1,18 +1,20 @@
-"""FastAPI Web 服务与 REST API 定义。"""
+"""FastAPI Web 服务与 REST API 定义（含版本回滚、角色鉴权、事件触发与性能统计）。"""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .auth import AUTH_COOKIE_NAME, SESSION_TTL_SECONDS, AuthManager
 from .engine import FormulaEngine
 from .manual_export import render_manual_pdf, render_standalone_manual_html
 from .parser import VALID_ROLES
@@ -109,16 +111,53 @@ class ExtractVarsRequest(BaseModel):
     bound_vars: list[str] = Field(default_factory=list)
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    username: str | None = None
+    old_password: str
+    new_password: str
+
+
+class EventPointPayload(BaseModel):
+    db_path: str = ""
+    table_name: str = ""
+    pk: dict[str, Any] = Field(default_factory=dict)
+    column_name: str = ""
+
+
+class EventTriggerRequest(BaseModel):
+    points: list[EventPointPayload] = Field(default_factory=list)
+    formula_codes: list[str] = Field(default_factory=list)
+    source: str = "api_event"
+    cascade: bool = True
+    write_back: bool = True
+    only_enabled: bool = True
+    only_trigger_type: bool = False
+
+
+class PerformanceSettingsRequest(BaseModel):
+    slow_threshold_ms: float = Field(ge=0.5, le=60000.0)
+
+
 def create_app(
     *,
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
     enable_scheduler: bool = True,
     scheduler_tick: float = 1.0,
+    auth_mode: str | None = None,
 ) -> FastAPI:
     """构造 FastAPI 应用实例，便于生产部署与 pytest 集成测试复用。"""
     engine = FormulaEngine(formula_db=formula_db, workspace_root=workspace_root)
     scheduler = FormulaScheduler(engine, tick_seconds=scheduler_tick)
+    effective_auth_mode = (
+        auth_mode if auth_mode is not None else os.environ.get("FORMULA_AUTH_MODE", "optional")
+    )
+    auth = AuthManager(engine.store, auth_mode=effective_auth_mode)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -137,11 +176,35 @@ def create_app(
     )
     app.state.engine = engine
     app.state.scheduler = scheduler
+    app.state.auth = auth
+
+    def _extract_token(request: Request) -> str | None:
+        header = request.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            tok = header[7:].strip()
+            if tok:
+                return tok
+        return request.cookies.get(AUTH_COOKIE_NAME)
+
+    def _get_session(request: Request) -> dict[str, Any]:
+        return auth.resolve_session(_extract_token(request))
+
+    def _require_engineer(request: Request) -> dict[str, Any]:
+        session = _get_session(request)
+        if not session["can_edit"]:
+            raise HTTPException(
+                status_code=403,
+                detail="当前为只读值班权限，需要工程师账号登录后才能执行编辑、驱动或配置变更操作",
+            )
+        return session
 
     @app.middleware("http")
     async def disable_web_asset_cache(request, call_next):
         response = await call_next(request)
-        if request.url.path in ("/", "/dashboard", "/definitions", "/monitor", "/manual") or request.url.path.startswith("/static/"):
+        if (
+            request.url.path in ("/", "/dashboard", "/definitions", "/monitor", "/manual")
+            or request.url.path.startswith("/static/")
+        ):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
@@ -211,16 +274,77 @@ def create_app(
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    # -------------------- 角色权限与会话认证 --------------------
+
+    @app.get("/api/auth/me")
+    def api_auth_me(request: Request):
+        return _get_session(request)
+
+    @app.post("/api/auth/login")
+    def api_auth_login(req: LoginRequest):
+        user = auth.authenticate(req.username, req.password)
+        if user is None:
+            raise HTTPException(status_code=401, detail="用户名或密码错误")
+        token = auth.issue_token(
+            username=user["username"], role=user["role"], display_name=user["display_name"]
+        )
+        session = auth.resolve_session(token)
+        resp = JSONResponse(content={**session, "token": token})
+        resp.set_cookie(
+            key=AUTH_COOKIE_NAME,
+            value=token,
+            max_age=SESSION_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+        )
+        return resp
+
+    @app.post("/api/auth/lock-viewer")
+    def api_auth_lock_viewer():
+        """一键进入只读值班锁定状态，防止值班机误改或误删。"""
+        token = auth.issue_token(username="viewer", role="viewer", display_name="只读值班员")
+        session = auth.resolve_session(token)
+        resp = JSONResponse(content={**session, "token": token})
+        resp.set_cookie(
+            key=AUTH_COOKIE_NAME,
+            value=token,
+            max_age=SESSION_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+        )
+        return resp
+
+    @app.post("/api/auth/logout")
+    def api_auth_logout():
+        session = auth.resolve_session(None)
+        resp = JSONResponse(content=session)
+        resp.delete_cookie(key=AUTH_COOKIE_NAME)
+        return resp
+
+    @app.post("/api/auth/change-password")
+    def api_auth_change_password(
+        req: ChangePasswordRequest,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        target_user = (req.username or session["username"] or "engineer").strip()
+        try:
+            auth.change_password(target_user, req.old_password, req.new_password)
+            return {"updated": True, "username": target_user}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     # -------------------- 系统元信息 --------------------
 
     @app.get("/api/meta")
-    def get_meta():
+    def get_meta(request: Request):
         return {
             "workspace_root": str(engine.workspace_root),
             "formula_db": str(engine.formula_db),
             "target_apps": engine.store.list_target_apps(),
             "roles": list(VALID_ROLES),
             "scheduler": scheduler.status(),
+            "auth": _get_session(request),
+            "slow_threshold_ms": engine.get_slow_threshold_ms(),
         }
 
     # -------------------- 分类 CRUD --------------------
@@ -230,14 +354,21 @@ def create_app(
         return {"items": engine.list_types()}
 
     @app.post("/api/types")
-    def api_create_type(req: TypeCreateRequest):
+    def api_create_type(
+        req: TypeCreateRequest,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             return engine.create_type(req.name, sort_order=req.sort_order, remark=req.remark)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/types/{type_id}")
-    def api_update_type(type_id: int, req: TypeUpdateRequest):
+    def api_update_type(
+        type_id: int,
+        req: TypeUpdateRequest,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             return engine.update_type(
                 type_id, name=req.name, sort_order=req.sort_order, remark=req.remark
@@ -248,7 +379,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.delete("/api/types/{type_id}")
-    def api_delete_type(type_id: int):
+    def api_delete_type(
+        type_id: int,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             engine.delete_type(type_id)
             return {"deleted": True, "type_id": type_id}
@@ -258,7 +392,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/types/{type_id}/clear")
-    def api_clear_type(type_id: int):
+    def api_clear_type(
+        type_id: int,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         removed = engine.clear_type_formulas(type_id)
         return {"cleared": removed, "type_id": type_id}
 
@@ -287,17 +424,26 @@ def create_app(
         return item
 
     @app.post("/api/formulas")
-    def api_create_formula(req: FormulaPayload):
+    def api_create_formula(
+        req: FormulaPayload,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             data = req.model_dump(exclude_none=True)
+            data["_author"] = session["username"]
             return engine.create_formula(data)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/formulas/{formula_id}")
-    def api_update_formula(formula_id: int, req: FormulaPayload):
+    def api_update_formula(
+        formula_id: int,
+        req: FormulaPayload,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             data = req.model_dump(exclude_none=True)
+            data["_author"] = session["username"]
             return engine.update_formula(formula_id, data)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -305,14 +451,20 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/formulas/{formula_id}/copy")
-    def api_copy_formula(formula_id: int):
+    def api_copy_formula(
+        formula_id: int,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             return engine.copy_formula(formula_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.delete("/api/formulas/{formula_id}")
-    def api_delete_formula(formula_id: int):
+    def api_delete_formula(
+        formula_id: int,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             engine.delete_formula(formula_id)
             return {"deleted": True, "formula_id": formula_id}
@@ -320,7 +472,10 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/formulas/batch-enable")
-    def api_batch_enable(req: BatchEnableRequest):
+    def api_batch_enable(
+        req: BatchEnableRequest,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         changed = engine.store.batch_set_enabled(req.ids, req.enabled)
         return {"updated": changed}
 
@@ -329,9 +484,54 @@ def create_app(
         return engine.store.export_bundle()
 
     @app.post("/api/import")
-    def api_import(req: ImportBundleRequest):
+    def api_import(
+        req: ImportBundleRequest,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         try:
             return engine.store.import_bundle(req.bundle, overwrite=req.overwrite)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # -------------------- 公式版本快照、代码对比与回滚 --------------------
+
+    @app.get("/api/formulas/{formula_id}/versions")
+    def api_formula_versions(
+        formula_id: int, limit: int = Query(default=50, ge=1, le=200)
+    ):
+        try:
+            items = engine.list_formula_versions(formula_id, limit=limit)
+            return {"formula_id": formula_id, "items": items}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/formulas/{formula_id}/versions/diff")
+    def api_formula_versions_diff(
+        formula_id: int,
+        from_version_id: int = Query(...),
+        to_version_id: int | None = Query(default=None),
+    ):
+        try:
+            return engine.diff_formula_versions(
+                formula_id,
+                from_version_id=from_version_id,
+                to_version_id=to_version_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/formulas/{formula_id}/versions/{version_id}/rollback")
+    def api_formula_version_rollback(
+        formula_id: int,
+        version_id: int,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        try:
+            return engine.rollback_formula_version(
+                formula_id, version_id, author=session["username"]
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -362,7 +562,11 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/formulas/{formula_id}/calc")
-    def api_calc_single(formula_id: int, req: CalcSingleRequest | None = None):
+    def api_calc_single(
+        formula_id: int,
+        req: CalcSingleRequest | None = None,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         write_back = True if req is None else req.write_back
         try:
             return engine.calc_formula(formula_id, write_back=write_back).to_dict()
@@ -370,7 +574,10 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/calc/all")
-    def api_calc_all(req: CalcAllRequest | None = None):
+    def api_calc_all(
+        req: CalcAllRequest | None = None,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         r = req or CalcAllRequest()
         batch = engine.calc_all(
             formula_type=r.formula_type,
@@ -379,6 +586,60 @@ def create_app(
             write_back=r.write_back,
         )
         return batch.to_dict()
+
+    # -------------------- 事件触发驱动与测点变位监听 --------------------
+
+    @app.get("/api/events/recent")
+    def api_events_recent(limit: int = Query(default=50, ge=1, le=120)):
+        return {
+            "items": engine.get_recent_events(limit=limit),
+            "watched_bindings": engine.list_watched_trigger_bindings(),
+            "event_watch": scheduler.status().get("event_watch", {}),
+        }
+
+    @app.post("/api/events/trigger")
+    def api_events_trigger(req: EventTriggerRequest, request: Request):
+        """接收外部测点变位或指定编码事件，立即驱动关联及下游级联公式计算。"""
+        if req.write_back:
+            _require_engineer(request)
+        pts = [p.model_dump() for p in req.points]
+        return engine.trigger_by_events(
+            points=pts,
+            formula_codes=req.formula_codes,
+            source=req.source or "api_event",
+            cascade=req.cascade,
+            write_back=req.write_back,
+            only_enabled=req.only_enabled,
+            only_trigger_type=req.only_trigger_type,
+        )
+
+    @app.post("/api/events/watch/start")
+    def api_event_watch_start(_session: dict[str, Any] = Depends(_require_engineer)):
+        return scheduler.set_event_watch(True)
+
+    @app.post("/api/events/watch/stop")
+    def api_event_watch_stop(_session: dict[str, Any] = Depends(_require_engineer)):
+        return scheduler.set_event_watch(False)
+
+    # -------------------- 计算性能统计与慢计算阈值 --------------------
+
+    @app.get("/api/performance")
+    def api_performance(
+        threshold_ms: float | None = Query(default=None, ge=0.5, le=60000.0),
+        limit: int = Query(default=100, ge=1, le=500),
+        sort_by: str = Query(default="p95_ms"),
+    ):
+        return engine.get_performance_stats(
+            threshold_ms=threshold_ms, limit=limit, sort_by=sort_by
+        )
+
+    @app.put("/api/settings/performance")
+    def api_update_performance_settings(
+        req: PerformanceSettingsRequest,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        saved = engine.set_slow_threshold_ms(req.slow_threshold_ms)
+        return {"slow_threshold_ms": saved}
 
     # -------------------- 监视、历史与调度控制 --------------------
 
@@ -475,7 +736,10 @@ def create_app(
         return {"items": engine.store.get_recent_logs(limit=limit, status=status)}
 
     @app.delete("/api/history")
-    def api_clear_history(formula_id: int | None = Query(default=None)):
+    def api_clear_history(
+        formula_id: int | None = Query(default=None),
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
         removed = engine.store.clear_history(formula_id=formula_id)
         return {"cleared": removed}
 
@@ -484,12 +748,12 @@ def create_app(
         return scheduler.status()
 
     @app.post("/api/scheduler/start")
-    def api_scheduler_start():
+    def api_scheduler_start(_session: dict[str, Any] = Depends(_require_engineer)):
         scheduler.start()
         return scheduler.status()
 
     @app.post("/api/scheduler/stop")
-    def api_scheduler_stop():
+    def api_scheduler_stop(_session: dict[str, Any] = Depends(_require_engineer)):
         scheduler.stop()
         return scheduler.status()
 
