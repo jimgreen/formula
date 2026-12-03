@@ -13,26 +13,26 @@
 - **角色权限与完整操作审计导出**：支持 `viewer`（只读值班锁）与 `engineer`（工程师登录/改密）两级前后端权限隔离；自动记录全部关键变更与登录审计日志，支持按时间/动作/操作人筛选并导出 Excel 友好 CSV（UTF-8 BOM）与 JSON 报表。
 - **多主题、三语与 A4 说明书**：零外部 CDN 依赖，内置 16 套明暗主题与简体中文 (`zh-CN`) / English (`en-US`) / Русский (`ru-RU`) 实时切换；内置 `/manual` 在线阅读与单文件离线 HTML / ISO A4 印刷版 PDF 一键下载。
 
-## 安装依赖
+## 安装依赖（推荐 Python 3.11）
 
 ```powershell
-# 运行核心依赖（fastapi / uvicorn / pydantic）
-pip install -e .
+# 核心运行依赖（fastapi / uvicorn / pydantic）
+py -3.11 -m pip install -e .
 
 # 按需安装消息总线直连驱动（paho-mqtt / redis / kafka-python）
-pip install -e ".[bus]"
+py -3.11 -m pip install -e ".[bus]"
 
 # 按需安装 MCP 服务依赖（供 AI 通过 Streamable HTTP 调用）
-pip install -e ".[mcp]"
+py -3.11 -m pip install -e ".[mcp]"
 
 # 测试与开发依赖（pytest / httpx）
-pip install -e ".[dev]"
+py -3.11 -m pip install -e ".[dev]"
 ```
 
 ## 启动 Web 工作台
 
 ```powershell
-python -m formula --host 127.0.0.1 --port 8879
+py -3.11 -m formula --host 127.0.0.1 --port 8879
 ```
 
 常用参数：

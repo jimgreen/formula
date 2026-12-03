@@ -1130,7 +1130,7 @@
             </div>
             <div class="cover-meta-card">
               <div class="cover-meta-label">运行环境</div>
-              <div class="cover-meta-val">Python &ge; 3.10 · FastAPI</div>
+              <div class="cover-meta-val">Python 3.11+ · FastAPI</div>
             </div>
             <div class="cover-meta-card">
               <div class="cover-meta-label">界面外观 / 语言</div>
@@ -1409,18 +1409,18 @@
         <h2><span class="sec-num">3</span>安装与启动</h2>
 
         <h3>3.1 安装依赖</h3>
-        <p>本机装好 <strong>Python 3.10 及以上版本</strong>，在项目根目录执行下面任意一条命令即可安装完成（不跑单元测试的话第一条就够）：</p>
+        <p>本机推荐使用 <strong>Python 3.11</strong>（<code>.python-version</code> 已锁定 <code>3.11</code>），在项目根目录执行下面命令即可安装完成（不跑单元测试的话第一条就够）：</p>
 <pre><code># 仅安装运行所需依赖（fastapi / uvicorn / pydantic）
-pip install -e .
+py -3.11 -m pip install -e .
 
 # 按需安装消息总线直连驱动（MQTT / Redis / Kafka）
-pip install -e ".[bus]"
+py -3.11 -m pip install -e ".[bus]"
 
 # 按需安装 MCP 服务依赖（供 AI 客户端通过 Streamable HTTP 调用）
-pip install -e ".[mcp]"
+py -3.11 -m pip install -e ".[mcp]"
 
 # 如果需要运行 pytest 自动化测试，再把 dev 依赖装上
-pip install -e ".[dev]"</code></pre>
+py -3.11 -m pip install -e ".[dev]"</code></pre>
 
         <h3>3.2 启动服务</h3>
         <p>平时开发或现场使用，直接用 <code>python -m formula</code> 启动，或者在 Windows 上运行项目里的 <code>start.ps1</code>：</p>
