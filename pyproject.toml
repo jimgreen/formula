@@ -23,6 +23,13 @@ bus = [
     "redis>=5.0",
     "kafka-python>=2.0",
 ]
+mcp = [
+    "mcp>=1.2",
+]
+
+[project.scripts]
+formula-studio = "formula.__main__:main"
+formula-mcp = "formula.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["formula*"]

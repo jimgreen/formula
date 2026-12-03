@@ -43,6 +43,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=os.environ.get("FORMULA_AUTH_MODE", "optional"),
         help="角色权限模式：optional（默认，支持值班只读锁与工程师登录）/ required（默认只读，写操作需工程师登录）/ off",
     )
+    parser.add_argument(
+        "--no-mcp",
+        action="store_true",
+        help="禁用内嵌的 MCP Streamable HTTP 端点（/mcp 与 /api/mcp）",
+    )
+    parser.add_argument(
+        "--mcp-read-only",
+        action="store_true",
+        default=os.environ.get("FORMULA_MCP_READ_ONLY", "").strip().lower() in ("1", "true", "yes"),
+        help="以内嵌只读模式暴露 MCP 服务（禁止 AI 执行任何写库/控机工具）",
+    )
+    parser.add_argument(
+        "--mcp-tool-prefix",
+        default=os.environ.get("FORMULA_MCP_TOOL_PREFIX", "formula_"),
+        help="MCP 工具名称模块前缀（默认 formula_）",
+    )
     return parser
 
 
@@ -54,6 +70,9 @@ def main(argv: list[str] | None = None) -> None:
         enable_scheduler=not args.no_scheduler,
         scheduler_tick=args.tick,
         auth_mode=args.auth_mode,
+        enable_mcp=not args.no_mcp,
+        mcp_read_only=bool(args.mcp_read_only),
+        mcp_tool_prefix=args.mcp_tool_prefix,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

@@ -1407,6 +1407,9 @@ pip install -e .
 # 按需安装消息总线直连驱动（MQTT / Redis / Kafka）
 pip install -e ".[bus]"
 
+# 按需安装 MCP 服务依赖（供 AI 客户端通过 Streamable HTTP 调用）
+pip install -e ".[mcp]"
+
 # 如果需要运行 pytest 自动化测试，再把 dev 依赖装上
 pip install -e ".[dev]"</code></pre>
 
@@ -1438,6 +1441,7 @@ python -m formula `
               <tr><td><code>--no-scheduler</code></td><td>不传（默认开启）</td><td>加上后，启动时不自动跑后台周期计算，后面可以随时在网页右上角手动点开。</td></tr>
               <tr><td><code>--tick</code></td><td><code>1.0</code>（秒）</td><td>后台调度器检查到期公式与监听测点变位的轮询间隔，最小 <code>0.2</code> 秒。</td></tr>
               <tr><td><code>--auth-mode</code> / <code>FORMULA_AUTH_MODE</code></td><td><code>optional</code></td><td>权限模式：<code>optional</code>（默认，顶栏可一键切只读值班锁，解锁需工程师登录）、<code>required</code>（未登录默认只读）、<code>off</code>（关闭鉴权）。默认账号 <code>engineer/engineer123</code> 与 <code>viewer/viewer123</code>。</td></tr>
+              <tr><td><code>--no-mcp</code> / <code>--mcp-read-only</code> / <code>--mcp-tool-prefix</code></td><td>默认开启、读写、前缀 <code>formula_</code></td><td>控制 Web 内嵌的 MCP Streamable HTTP 端点（<code>POST /mcp</code> 与 <code>POST /api/mcp</code>）；加 <code>--mcp-read-only</code> 可只允许 AI 查询、校核与试算，禁止任何写/控机工具。</td></tr>
               <tr><td><code>FORMULA_PDF_BROWSER</code></td><td>自动找本机 Chrome / Edge</td><td>导出 PDF 说明书时用来渲染排版的浏览器路径，本机装了 Chrome 或 Edge 一般不用配。</td></tr>
             </tbody>
           </table>
@@ -1454,6 +1458,7 @@ python -m formula `
               <tr><td><code>http://127.0.0.1:8879/definitions</code></td><td>公式定义工作台，平时新建、修改、试算公式都在这里</td></tr>
               <tr><td><code>http://127.0.0.1:8879/monitor</code></td><td>实时监视页，看每条公式的实时计算结果、趋势曲线和报错日志</td></tr>
               <tr><td><code>http://127.0.0.1:8879/manual</code></td><td>本说明书在线版，顶部可直接下载单文件 HTML 或 PDF</td></tr>
+              <tr><td><code>http://127.0.0.1:8879/mcp</code> 或 <code>/api/mcp</code></td><td>MCP Streamable HTTP 端点（供 AI 客户端与统一网关调用公式全部能力）</td></tr>
               <tr><td><code>http://127.0.0.1:8879/docs</code></td><td>后端 REST API 调试文档（FastAPI Swagger）</td></tr>
             </tbody>
           </table>
@@ -2296,9 +2301,37 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
               <tr><td>监视与调度</td><td><code>GET /api/dashboard</code> · <code>GET /api/monitor</code> · <code>GET /api/monitor/stream</code> (SSE) · <code>GET /api/formulas/{id}/history</code> · <code>GET /api/dependencies</code> · <code>POST /api/scheduler/start|stop</code></td><td>大屏数据、监视快照、SSE 实时流、历史趋势、依赖冲突检查和开关调度器。</td></tr>
               <tr><td>浏览数据库</td><td><code>GET /api/workspace/tree|databases|tables|table-schema|table-rows</code></td><td>扫描目录树、看表清单和分页读表数据。</td></tr>
               <tr><td>软件说明书</td><td><code>GET /manual</code> · <code>GET /api/manual/download?format=html|pdf</code></td><td>在线阅读本说明书；下载单文件离线 HTML 或 A4 PDF。</td></tr>
+              <tr><td>MCP 服务</td><td><code>POST /mcp</code> · <code>POST /api/mcp</code>（Streamable HTTP）</td><td>标准 MCP 协议入口（<code>initialize</code> / <code>tools/list</code> / <code>tools/call</code> / <code>resources/list</code> / <code>resources/read</code>）。</td></tr>
             </tbody>
           </table>
         </div>
+
+        <h3 id="sec-mcp-api">10.3 MCP 服务接入（供 AI 调用）</h3>
+        <p>
+          Formula Studio 内置符合 MCP 规范的 <strong>Streamable HTTP</strong> 服务端（推荐直接连 Web 工作台自带的 <code>POST http://127.0.0.1:8879/mcp</code> 或 <code>/api/mcp</code>，与页面共享同一计算引擎、调度器和消息总线；也支持通过 <code>python -m formula.mcp_server</code> 独立启动 <code>streamable-http</code> / <code>stdio</code> 进程）。全部 36 个工具统一以 <code>formula_</code> 为模块前缀，并按标准 <code>ToolAnnotations</code> 与 <code>meta.risk_level</code> 清晰标注风险级别；所有经由 MCP 执行的写与控机操作都会自动记入操作审计日志（<code>actor="mcp_ai"</code>）。
+        </p>
+        <div class="table-scroll">
+          <table class="doc-table">
+            <thead><tr><th>风险等级</th><th>ToolAnnotations 标注</th><th>代表工具（均带 <code>formula_</code> 模块前缀）</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pill pill-ok">只读</span></td><td><code>readOnlyHint=true</code></td><td><code>formula_list_databases/tables</code>、<code>formula_describe_table</code>、<code>formula_query_table_rows</code>、<code>formula_list_formulas</code>、<code>formula_validate_formula</code>、<code>formula_preview_formula</code>、<code>formula_analyze_dependencies</code>、<code>formula_get_performance_stats</code>、<code>formula_query_audit_logs</code></td></tr>
+              <tr><td><span class="pill pill-accent">写操作</span></td><td><code>readOnlyHint=false</code></td><td><code>formula_create_formula</code>、<code>formula_update_formula</code>、<code>formula_batch_set_formulas_enabled</code>、<code>formula_set_slow_threshold</code>、<code>formula_apply_or_manage_template</code></td></tr>
+              <tr><td><span class="pill pill-warn">高危写操作</span></td><td><code>destructiveHint=true</code></td><td><code>formula_calc_formula</code>（写回实时库）、<code>formula_calc_all_formulas</code>、<code>formula_trigger_by_events</code>、<code>formula_rollback_formula_version</code>、<code>formula_export_or_import_bundle</code>、<code>formula_delete_formula</code>（强制 <code>confirm=true</code>）、<code>formula_manage_formula_type</code>（删除/清空强制 <code>confirm=true</code>）</td></tr>
+              <tr><td><span class="pill pill-danger">高危控机</span></td><td><code>destructiveHint=true, openWorldHint=true</code></td><td><code>formula_control_scheduler</code>（启停周期调度与测点变位监听）、<code>formula_control_message_bus</code>（启停/配置/模拟 MQTT、Redis、Kafka 总线）</td></tr>
+            </tbody>
+          </table>
+        </div>
+<pre><code># 独立启动 MCP Streamable HTTP 服务（支持 --read-only 只读保护与自定义 --tool-prefix）
+python -m formula.mcp_server --transport streamable-http --host 127.0.0.1 --port 8880
+
+# 客户端配置示例（直连正在运行的 Formula Studio Web 内嵌 MCP 端点）
+{
+  "mcpServers": {
+    "formula-studio": {
+      "url": "http://127.0.0.1:8879/mcp"
+    }
+  }
+}</code></pre>
       </section>
 
       <!-- ==================== 第 11 章：常见问题排查 ==================== -->

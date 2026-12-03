@@ -22,6 +22,9 @@ pip install -e .
 # 按需安装消息总线直连驱动（paho-mqtt / redis / kafka-python）
 pip install -e ".[bus]"
 
+# 按需安装 MCP 服务依赖（供 AI 通过 Streamable HTTP 调用）
+pip install -e ".[mcp]"
+
 # 测试与开发依赖（pytest / httpx）
 pip install -e ".[dev]"
 ```
@@ -45,7 +48,35 @@ python -m formula `
 - 公式定义工作台：`http://127.0.0.1:8879/definitions`
 - 实时监视工作台：`http://127.0.0.1:8879/monitor`
 - 软件使用说明书（A4 版）：`http://127.0.0.1:8879/manual`
+- MCP 服务（Streamable HTTP）：`POST http://127.0.0.1:8879/mcp` 或 `POST http://127.0.0.1:8879/api/mcp`
 - REST API 文档：`http://127.0.0.1:8879/docs`
+
+### MCP 服务接入（供 AI 调用）
+
+Web 工作台启动时默认自动暴露标准 **Streamable HTTP** MCP 端点（`POST /mcp` 与 `POST /api/mcp`），支持 `initialize`、`tools/list`、`tools/call`、`resources/list`、`resources/read`、`prompts/list`、`prompts/get`。全部 36 个工具统一带 `formula_` 模块前缀，并在 `ToolAnnotations` / `meta.risk_level` / 描述首行明确区分 `[只读]`、`[写操作]`、`[高危写操作]`、`[高危控机]`，高危删除/清空要求显式 `confirm=True`，所有写操作均记录到 `sys_audit_log`（`actor="mcp_ai"`）。
+
+```powershell
+# 方式 A：随 Web 工作台共享启动（推荐，支持 --mcp-read-only 只读模式与 --mcp-tool-prefix）
+python -m formula --host 127.0.0.1 --port 8879
+
+# 方式 B：独立启动 MCP Streamable HTTP 服务
+python -m formula.mcp_server --transport streamable-http --host 127.0.0.1 --port 8880
+
+# 方式 C：兼容本地 stdio 进程模式
+python -m formula.mcp_server --transport stdio --read-only
+```
+
+AI 客户端 MCP 配置示例：
+
+```json
+{
+  "mcpServers": {
+    "formula-studio": {
+      "url": "http://127.0.0.1:8879/mcp"
+    }
+  }
+}
+```
 
 ### 独立 CLI 批量计算 / 后台周期守护
 

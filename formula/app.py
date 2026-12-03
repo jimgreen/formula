@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.routing import Route
 
 from .auth import AUTH_COOKIE_NAME, SESSION_TTL_SECONDS, AuthManager
 from .engine import FormulaEngine
@@ -192,6 +193,9 @@ def create_app(
     enable_scheduler: bool = True,
     scheduler_tick: float = 1.0,
     auth_mode: str | None = None,
+    enable_mcp: bool = True,
+    mcp_read_only: bool = False,
+    mcp_tool_prefix: str = "formula_",
 ) -> FastAPI:
     """构造 FastAPI 应用实例，便于生产部署与 pytest 集成测试复用。"""
     engine = FormulaEngine(formula_db=formula_db, workspace_root=workspace_root)
@@ -202,6 +206,28 @@ def create_app(
     )
     auth = AuthManager(engine.store, auth_mode=effective_auth_mode)
 
+    mcp_server = None
+    mcp_asgi_handler = None
+    if enable_mcp:
+        try:
+            from .mcp_server import create_mcp_server, create_streamable_http_asgi_handler
+
+            mcp_server = create_mcp_server(
+                engine=engine,
+                scheduler=scheduler,
+                bus=bus,
+                read_only=mcp_read_only,
+                tool_prefix=mcp_tool_prefix,
+                streamable_http_path="/mcp",
+                stateless_http=True,
+                json_response=True,
+                disable_dns_rebinding_protection=True,
+            )
+            mcp_asgi_handler = create_streamable_http_asgi_handler(mcp_server)
+        except ImportError:
+            mcp_server = None
+            mcp_asgi_handler = None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if enable_scheduler:
@@ -211,11 +237,14 @@ def create_app(
                 bus.start()
             except Exception:
                 pass
-        try:
-            yield
-        finally:
-            bus.stop()
-            scheduler.stop()
+        async with AsyncExitStack() as stack:
+            if mcp_server is not None:
+                await stack.enter_async_context(mcp_server.session_manager.run())
+            try:
+                yield
+            finally:
+                bus.stop()
+                scheduler.stop()
 
     app = FastAPI(
         title="Formula Studio API",
@@ -227,6 +256,16 @@ def create_app(
     app.state.scheduler = scheduler
     app.state.auth = auth
     app.state.bus = bus
+    app.state.mcp = mcp_server
+
+    if mcp_asgi_handler is not None:
+        # 同时挂载 POST /mcp 与 POST /api/mcp（Streamable HTTP，零 307 重定向）
+        app.router.routes.append(
+            Route("/mcp", endpoint=mcp_asgi_handler, methods=["GET", "POST", "DELETE"])
+        )
+        app.router.routes.append(
+            Route("/api/mcp", endpoint=mcp_asgi_handler, methods=["GET", "POST", "DELETE"])
+        )
 
     def _extract_token(request: Request) -> str | None:
         header = request.headers.get("authorization", "")
@@ -465,6 +504,13 @@ def create_app(
             "auth": _get_session(request),
             "slow_threshold_ms": engine.get_slow_threshold_ms(),
             "message_bus": bus.status(),
+            "mcp": {
+                "enabled": mcp_server is not None,
+                "transport": "streamable-http",
+                "endpoints": ["/mcp", "/api/mcp"] if mcp_server is not None else [],
+                "tool_prefix": mcp_tool_prefix,
+                "read_only": mcp_read_only,
+            },
         }
 
     # -------------------- 分类 CRUD --------------------
