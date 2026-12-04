@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261202-03" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261204-01" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -45,6 +45,9 @@
         <span class="live-clock mono" id="liveClock">--:--:--</span>
 
         <div class="ui-global-controls">
+          <button type="button" id="btnOpenAi" class="btn btn-compact btn-icon-only btn-ai-trigger" data-i18n-title="ai.openHint" aria-label="AI Assistant">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z"/><path d="M19 15l.9 2.4 2.4.9-2.4.9L19 21.6l-.9-2.4-2.4-.9 2.4-.9.9-2.4z"/></svg>
+          </button>
           <button type="button" id="btnOpenPerf" class="btn btn-compact btn-icon-only filter-trigger-btn" data-i18n-title="perf.title" aria-label="Performance">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
             <span id="perfSlowBadge" class="filter-dot is-warn hidden">0</span>
@@ -1313,6 +1316,86 @@
     </div>
   </div>
 
+  <!-- ================= 模态弹窗 14：DeepSeek + Agent Harness AI 助手 ================= -->
+  <div id="aiModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-xl ai-modal">
+      <div class="modal-head ai-modal-head">
+        <div class="modal-head-left">
+          <h3 class="modal-title" data-i18n="ai.title">AI 公式助手</h3>
+          <span class="mono-tag" id="aiCtxTag">—</span>
+          <span class="badge badge-warn hidden" id="aiNoKeyBadge" data-i18n="ai.noKeyWarn">未配 Key</span>
+        </div>
+        <div class="modal-foot-actions">
+          <select id="aiModelSelect" class="select-compact mono" aria-label="DeepSeek Model">
+            <option value="deepseek-chat">deepseek-chat</option>
+            <option value="deepseek-reasoner">deepseek-reasoner</option>
+          </select>
+          <select id="aiSessionSelect" class="select-compact ai-session-sel" aria-label="AI Session"></select>
+          <button type="button" id="btnAiNewSession" class="btn btn-xs" data-i18n="ai.newSession">新会话</button>
+          <button type="button" id="btnAiDelSession" class="btn btn-xs btn-danger-ghost btn-icon-only" data-i18n-title="ai.deleteSession" aria-label="Delete Session">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          </button>
+          <button type="button" id="btnAiToggleSettings" class="btn btn-xs" data-i18n="ai.settings">设置</button>
+          <button type="button" id="btnCloseAi" class="icon-btn">✕</button>
+        </div>
+      </div>
+
+      <!-- 折叠式 DeepSeek 与 Harness 护栏配置条 -->
+      <div id="aiSettingsPanel" class="ai-settings-panel hidden">
+        <div class="ai-settings-grid">
+          <label class="bus-field">
+            <span data-i18n="ai.apiKey">DeepSeek API Key</span>
+            <input type="password" id="aiApiKeyInput" class="input-compact mono" autocomplete="off" data-i18n-placeholder="ai.apiKeyPlaceholder" placeholder="sk-...（留空则读取 DEEPSEEK_API_KEY）" />
+          </label>
+          <label class="bus-field">
+            <span data-i18n="ai.baseUrl">Base URL</span>
+            <input type="text" id="aiBaseUrlInput" class="input-compact mono" value="https://api.deepseek.com" />
+          </label>
+          <label class="bus-field">
+            <span data-i18n="ai.approvalMode">Harness 审批护栏</span>
+            <select id="aiApprovalModeSelect" class="select-compact">
+              <option value="write_and_high" data-i18n="ai.modeWriteAndHigh">写与高危操作审批</option>
+              <option value="high_only" data-i18n="ai.modeHighOnly">仅高危写/控机审批</option>
+              <option value="auto" data-i18n="ai.modeAuto">自动执行（仅工程师）</option>
+            </select>
+          </label>
+          <label class="bus-field">
+            <span data-i18n="ai.maxSteps">最大自主步数</span>
+            <input type="number" id="aiMaxStepsInput" class="input-compact mono" min="2" max="16" value="8" />
+          </label>
+        </div>
+        <div class="ai-settings-actions">
+          <span class="mono-muted" id="aiConfigStatusTag">—</span>
+          <div class="modal-foot-actions">
+            <button type="button" id="btnAiTestConn" class="btn btn-xs" data-i18n="ai.testConn">测试连通</button>
+            <button type="button" id="btnAiSaveConfig" class="btn btn-xs btn-primary" data-i18n="action.save">保存</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 快捷实用场景任务栏 -->
+      <div class="ai-quick-bar">
+        <button type="button" class="ai-quick-chip" data-ai-quick="health" data-i18n="ai.quickHealth">全站健康巡检</button>
+        <button type="button" class="ai-quick-chip" data-ai-quick="current" data-i18n="ai.quickCurrent">诊断当前公式</button>
+        <button type="button" class="ai-quick-chip" data-ai-quick="deps" data-i18n="ai.quickDepsPerf">查依赖与慢计算</button>
+        <button type="button" class="ai-quick-chip" data-ai-quick="create" data-i18n="ai.quickCreate">按需求生成公式</button>
+        <button type="button" class="ai-quick-chip" data-ai-quick="audit" data-i18n="ai.quickAudit">复核近期变更</button>
+      </div>
+
+      <!-- 对话消息与工具/审批流区 -->
+      <div id="aiMessages" class="ai-messages"></div>
+
+      <!-- 底部紧凑输入栏 -->
+      <div class="ai-composer">
+        <textarea id="aiPromptInput" class="ai-prompt-input" rows="2" data-i18n-placeholder="ai.inputPlaceholder" placeholder="输入需求或问题（Enter 发送，Shift+Enter 换行）..."></textarea>
+        <div class="ai-composer-ops">
+          <button type="button" id="btnAiStop" class="btn btn-compact btn-danger-ghost hidden" data-i18n="ai.stop">停止</button>
+          <button type="button" id="btnAiSend" class="btn btn-compact btn-primary" data-i18n="ai.send">发送</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 全局复用：限高可分级折叠浮层选择器（用于多级 SQLite 目录、表、行、字段等） -->
   <div id="cellPopover" class="cell-popover hidden" role="listbox">
     <div class="pop-head">
@@ -1408,7 +1491,7 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261202-03"></script>
-  <script src="/static/app.js?v=20261202-03"></script>
+  <script src="/static/i18n.js?v=20261204-01"></script>
+  <script src="/static/app.js?v=20261204-01"></script>
 </body>
 </html>

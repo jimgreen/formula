@@ -125,6 +125,14 @@ const state = {
   bus: {
     status: null,
   },
+  ai: {
+    config: null,
+    sessions: [],
+    currentSessionId: null,
+    streaming: false,
+    abortCtrl: null,
+    draftRegistry: {},
+  },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -5844,6 +5852,8 @@ function applyReadonlyGuards() {
     "#btnDeleteTemplate",
     "#btnSaveBusConfig",
     "#btnToggleBusRun",
+    "#btnAiSaveConfig",
+    "#btnAiTestConn",
   ];
   writeBtnIds.forEach((sel) => {
     const el = $(sel);
@@ -7100,10 +7110,58 @@ function bindAdvancedFeatureEvents() {
   $("#btnExportAuditCsv")?.addEventListener("click", () => exportAuditReport("csv"));
   $("#btnExportAuditJson")?.addEventListener("click", () => exportAuditReport("json"));
 
-  // ESC 快速关闭新弹窗
+  // DeepSeek + Agent Harness AI 助手弹窗
+  $("#btnOpenAi")?.addEventListener("click", openAiModal);
+  $("#btnCloseAi")?.addEventListener("click", closeAiModal);
+  $("#btnAiToggleSettings")?.addEventListener("click", () => {
+    $("#aiSettingsPanel")?.classList.toggle("hidden");
+  });
+  $("#btnAiSaveConfig")?.addEventListener("click", saveAiConfig);
+  $("#btnAiTestConn")?.addEventListener("click", testAiConnection);
+  $("#btnAiNewSession")?.addEventListener("click", createNewAiSession);
+  $("#btnAiDelSession")?.addEventListener("click", deleteCurrentAiSession);
+  $("#aiSessionSelect")?.addEventListener("change", (e) => loadAiSessionMessages(e.target.value));
+  $("#btnAiSend")?.addEventListener("click", () => sendAiPrompt());
+  $("#btnAiStop")?.addEventListener("click", stopAiStreaming);
+  $("#aiPromptInput")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendAiPrompt();
+    }
+  });
+  $$("[data-ai-quick]").forEach((btn) => {
+    btn.addEventListener("click", () => triggerAiQuickTask(btn.dataset.aiQuick));
+  });
+  $("#aiMessages")?.addEventListener("click", (e) => {
+    const applyBtn = e.target.closest("[data-ai-apply-code]");
+    if (applyBtn) {
+      const key = applyBtn.dataset.aiApplyCode;
+      const entry = state.ai.draftRegistry[key];
+      if (entry) applyAiDraftToEditor(entry.code, entry.operands);
+      return;
+    }
+    const approveBtn = e.target.closest("[data-ai-approve]");
+    if (approveBtn) {
+      resolveAiApproval(approveBtn.dataset.aiApprove, true, approveBtn.closest(".ai-approval-card"));
+      return;
+    }
+    const rejectBtn = e.target.closest("[data-ai-reject]");
+    if (rejectBtn) {
+      resolveAiApproval(rejectBtn.dataset.aiReject, false, rejectBtn.closest(".ai-approval-card"));
+    }
+  });
+
+  // 快捷键 Ctrl+K 唤起 AI 助手，ESC 快速关闭弹窗
   document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if ($("#aiModal")?.classList.contains("hidden")) openAiModal();
+      else closeAiModal();
+      return;
+    }
     if (e.key !== "Escape") return;
-    if (!$("#saveTemplateModal")?.classList.contains("hidden")) closeSaveTemplateModal();
+    if (!$("#aiModal")?.classList.contains("hidden")) closeAiModal();
+    else if (!$("#saveTemplateModal")?.classList.contains("hidden")) closeSaveTemplateModal();
     else if (!$("#templatesModal")?.classList.contains("hidden")) closeTemplatesModal();
     else if (!$("#auditModal")?.classList.contains("hidden")) closeAuditModal();
     else if (!$("#versionsModal")?.classList.contains("hidden")) closeVersionsModal();
@@ -7111,6 +7169,656 @@ function bindAdvancedFeatureEvents() {
     else if (!$("#eventsModal")?.classList.contains("hidden")) closeEventsModal();
     else if (!$("#authModal")?.classList.contains("hidden")) closeAuthModal();
   });
+}
+
+/* ---------------- 8. DeepSeek + Agent Harness AI 助手弹窗 ---------------- */
+
+function aiRiskMeta(level) {
+  if (level === "high_control") return { cls: "badge-danger", label: I18N.t("ai.riskHighControl") };
+  if (level === "high_write") return { cls: "badge-danger", label: I18N.t("ai.riskHighWrite") };
+  if (level === "write") return { cls: "badge-warn", label: I18N.t("ai.riskWrite") };
+  return { cls: "badge-ok", label: I18N.t("ai.riskRead") };
+}
+
+function collectAiUiContext() {
+  const ctx = { view: state.view };
+  if (state.view === "monitor" && state.monSelectedId) {
+    ctx.selected_formula_id = state.monSelectedId;
+  } else if (state.selectedFormulaId) {
+    ctx.selected_formula_id = state.selectedFormulaId;
+  }
+  if (state.draft && state.draft.formula_string) {
+    ctx.draft_code = state.draft.formula_string;
+  }
+  return ctx;
+}
+
+function updateAiContextBadge() {
+  const el = $("#aiCtxTag");
+  if (!el) return;
+  const ctx = collectAiUiContext();
+  const f =
+    ctx.selected_formula_id &&
+    (state.formulas.find((x) => x.id === ctx.selected_formula_id) ||
+      (state.monitorData.formulas || []).find((x) => x.id === ctx.selected_formula_id));
+  el.textContent = f ? `${ctx.view} · ${f.code}` : `${ctx.view} · ${state.formulas.length}F`;
+}
+
+function renderAiMarkdown(rawText) {
+  const src = String(rawText || "");
+  if (!src) return "";
+  const codeBlocks = [];
+  const placeholderText = src.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+    const cleanCode = String(code || "").replace(/\n$/, "");
+    const key = `cb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    state.ai.draftRegistry[key] = { code: cleanCode, operands: null };
+    const isPy = !lang || /^(py|python)$/i.test(lang);
+    const applyBtn = isPy
+      ? `<button type="button" class="btn btn-xs" data-ai-apply-code="${key}">${escHtml(I18N.t("ai.applyToEditor"))}</button>`
+      : "";
+    const html = `
+      <div class="ai-code-block">
+        <div class="ai-code-head"><span class="mono">${escHtml(lang || "python")}</span>${applyBtn}</div>
+        <pre><code>${escHtml(cleanCode)}</code></pre>
+      </div>
+    `;
+    codeBlocks.push(html);
+    return `@@CODEBLOCK_${codeBlocks.length - 1}@@`;
+  });
+
+  let safe = escHtml(placeholderText);
+  // 行内代码与粗体
+  safe = safe.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  safe = safe.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  // 段落与换行
+  const paragraphs = safe.split(/\n{2,}/).map((p) => {
+    const trimmed = p.trim();
+    if (!trimmed) return "";
+    if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) return trimmed;
+    return `<p>${trimmed.replace(/\n/g, "<br/>")}</p>`;
+  });
+  let out = paragraphs.join("");
+  codeBlocks.forEach((blk, idx) => {
+    out = out.replace(`@@CODEBLOCK_${idx}@@`, blk);
+  });
+  return out;
+}
+
+function applyAiDraftToEditor(code, operands = null) {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  if (state.view !== "definitions") switchView("definitions");
+  if (!state.draft && state.formulas.length) {
+    selectFormula(state.formulas[0].id, false);
+  }
+  if (!state.draft) {
+    state.draft = {
+      id: null,
+      code: "",
+      name: "AI 草稿公式",
+      target_app: "scada",
+      formula_type: state.types[0]?.type_id || 1,
+      update_type: 1,
+      update_time: 5,
+      compute_order: 100,
+      enabled: true,
+      sync_qual_time: true,
+      formula_string: "",
+      operands: [],
+    };
+  }
+  state.draft.formula_string = String(code || "");
+  if (Array.isArray(operands) && operands.length) {
+    state.draft.operands = operands.map((op, i) => ({
+      slot_index: i + 1,
+      var_name: op.var_name || `v${i + 1}`,
+      role: op.role || "read",
+      db_path: op.db_path || "",
+      table_name: op.table_name || "",
+      pk: op.pk || {},
+      column_name: op.column_name || "",
+      display_name: op.display_name || "",
+      default_value: op.default_value ?? null,
+    }));
+    state.draft.val_num = state.draft.operands.length;
+  }
+  markDirty(true);
+  renderEditor();
+  closeAiModal();
+  toast(I18N.t("ai.appliedDraftToast"), "ok");
+}
+
+async function openAiModal() {
+  $("#aiModal")?.classList.remove("hidden");
+  applyReadonlyGuards();
+  updateAiContextBadge();
+  await refreshAiConfigAndSessions();
+  setTimeout(() => $("#aiPromptInput")?.focus(), 40);
+}
+
+function closeAiModal() {
+  $("#aiModal")?.classList.add("hidden");
+}
+
+function renderAiConfigUi(cfg) {
+  if (!cfg) return;
+  state.ai.config = cfg;
+  const modelSel = $("#aiModelSelect");
+  if (modelSel && cfg.model) modelSel.value = cfg.model;
+  $("#aiNoKeyBadge")?.classList.toggle("hidden", Boolean(cfg.has_api_key));
+  const keyInp = $("#aiApiKeyInput");
+  if (keyInp && document.activeElement !== keyInp) {
+    keyInp.value = cfg.api_key_masked || "";
+  }
+  const baseInp = $("#aiBaseUrlInput");
+  if (baseInp && document.activeElement !== baseInp) {
+    baseInp.value = cfg.base_url || "https://api.deepseek.com";
+  }
+  const modeSel = $("#aiApprovalModeSelect");
+  if (modeSel) modeSel.value = cfg.approval_mode || "write_and_high";
+  const stepsInp = $("#aiMaxStepsInput");
+  if (stepsInp) stepsInp.value = String(cfg.max_steps || 8);
+  const stTag = $("#aiConfigStatusTag");
+  if (stTag) {
+    const srcTxt = cfg.has_api_key ? `Key (${cfg.api_key_source})` : "No Key";
+    stTag.textContent = `${srcTxt} · ${cfg.tools_count || 0} tools`;
+  }
+}
+
+async function refreshAiConfigAndSessions() {
+  try {
+    const [cfg, sessRes] = await Promise.all([
+      apiFetch("/api/ai/config"),
+      apiFetch("/api/ai/sessions?limit=40"),
+    ]);
+    renderAiConfigUi(cfg);
+    state.ai.sessions = sessRes.items || [];
+    renderAiSessionSelect();
+    if (state.ai.currentSessionId && state.ai.sessions.some((s) => s.session_id === state.ai.currentSessionId)) {
+      await loadAiSessionMessages(state.ai.currentSessionId);
+    } else if (state.ai.sessions.length) {
+      await loadAiSessionMessages(state.ai.sessions[0].session_id);
+    } else {
+      state.ai.currentSessionId = null;
+      renderAiMessagesList([]);
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderAiSessionSelect() {
+  const sel = $("#aiSessionSelect");
+  if (!sel) return;
+  const items = state.ai.sessions || [];
+  if (!items.length) {
+    sel.innerHTML = `<option value="">${escHtml(I18N.t("ai.newSession"))}</option>`;
+    return;
+  }
+  sel.innerHTML = items
+    .map(
+      (s) =>
+        `<option value="${escHtml(s.session_id)}">${escHtml(s.title || s.session_id)} (${s.msg_count || 0})</option>`
+    )
+    .join("");
+  if (state.ai.currentSessionId) sel.value = state.ai.currentSessionId;
+}
+
+async function createNewAiSession() {
+  state.ai.currentSessionId = null;
+  renderAiMessagesList([]);
+  const sel = $("#aiSessionSelect");
+  if (sel) sel.value = "";
+  $("#aiPromptInput")?.focus();
+}
+
+function deleteCurrentAiSession() {
+  const sid = state.ai.currentSessionId;
+  if (!sid) return;
+  openConfirm(I18N.t("ai.confirmDeleteSession"), async () => {
+    try {
+      await apiFetch(`/api/ai/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" });
+      state.ai.currentSessionId = null;
+      await refreshAiConfigAndSessions();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+}
+
+async function loadAiSessionMessages(sessionId) {
+  if (!sessionId) {
+    state.ai.currentSessionId = null;
+    renderAiMessagesList([]);
+    return;
+  }
+  state.ai.currentSessionId = sessionId;
+  try {
+    const res = await apiFetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}/messages`);
+    renderAiMessagesList(res.items || []);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function renderAiMessagesList(items) {
+  const box = $("#aiMessages");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!items.length) {
+    box.innerHTML = `<div class="diff-empty">DeepSeek + Agent Harness · ${escHtml(I18N.t("ai.inputPlaceholder"))}</div>`;
+    return;
+  }
+  let curAssistantEl = null;
+  let curStepsEl = null;
+  items.forEach((m) => {
+    if (m.role === "user") {
+      curAssistantEl = null;
+      curStepsEl = null;
+      const div = document.createElement("div");
+      div.className = "ai-msg ai-msg-user";
+      div.innerHTML = `<div class="ai-bubble">${escHtml(m.content).replace(/\n/g, "<br/>")}</div>`;
+      box.appendChild(div);
+    } else if (m.role === "assistant") {
+      if (!curAssistantEl) {
+        curAssistantEl = document.createElement("div");
+        curAssistantEl.className = "ai-msg ai-msg-assistant";
+        curStepsEl = document.createElement("div");
+        curStepsEl.className = "ai-tool-steps";
+        curAssistantEl.appendChild(curStepsEl);
+        box.appendChild(curAssistantEl);
+      }
+      if (m.reasoning) {
+        const det = document.createElement("details");
+        det.className = "ai-reasoning";
+        det.innerHTML = `<summary>${escHtml(I18N.t("ai.reasoningTitle"))}</summary><div class="ai-reasoning-body">${escHtml(m.reasoning)}</div>`;
+        curAssistantEl.appendChild(det);
+      }
+      if (m.content) {
+        const b = document.createElement("div");
+        b.className = "ai-bubble";
+        b.innerHTML = renderAiMarkdown(m.content);
+        curAssistantEl.appendChild(b);
+      }
+    } else if (m.role === "tool" && curStepsEl) {
+      const meta = m.meta || {};
+      const rm = aiRiskMeta(meta.risk_level || "read");
+      const stCls =
+        meta.status === "ok"
+          ? "badge-ok"
+          : meta.status === "denied_readonly" || meta.status === "rejected"
+          ? "badge-warn"
+          : "badge-danger";
+      const det = document.createElement("details");
+      det.className = "ai-tool-card";
+      det.innerHTML = `
+        <summary>
+          <span class="badge ${rm.cls}">${escHtml(rm.label)}</span>
+          <span class="ai-tool-name mono">${escHtml(m.tool_name || "tool")}</span>
+          <span class="badge ${stCls}">${escHtml(meta.status || "ok")}</span>
+          <span class="ai-tool-meta mono">${meta.duration_ms ? `${meta.duration_ms}ms` : ""}</span>
+        </summary>
+        <div class="ai-tool-body">${escHtml(m.content || "")}</div>
+      `;
+      curStepsEl.appendChild(det);
+    }
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+async function saveAiConfig() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/ai/config", {
+      method: "PUT",
+      body: JSON.stringify({
+        api_key: ($("#aiApiKeyInput")?.value || "").trim(),
+        base_url: ($("#aiBaseUrlInput")?.value || "https://api.deepseek.com").trim(),
+        model: $("#aiModelSelect")?.value || "deepseek-chat",
+        approval_mode: $("#aiApprovalModeSelect")?.value || "write_and_high",
+        max_steps: Number($("#aiMaxStepsInput")?.value || 8),
+      }),
+    });
+    renderAiConfigUi(res);
+    toast(I18N.t("ai.configSaved"), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function testAiConnection() {
+  if (!canEdit()) {
+    toast(I18N.t("auth.readonlyDenied"), "warn");
+    return;
+  }
+  const btn = $("#btnAiTestConn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = I18N.t("ai.testing");
+  }
+  try {
+    const res = await apiFetch("/api/ai/test", {
+      method: "POST",
+      body: JSON.stringify({
+        api_key: ($("#aiApiKeyInput")?.value || "").trim(),
+        base_url: ($("#aiBaseUrlInput")?.value || "").trim(),
+        model: $("#aiModelSelect")?.value || "deepseek-chat",
+      }),
+    });
+    toast(I18N.t("ai.testOk", { model: res.model, ms: res.latency_ms }), "ok");
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = !canEdit();
+      btn.textContent = I18N.t("ai.testConn");
+    }
+  }
+}
+
+function setAiStreamingUi(streaming) {
+  state.ai.streaming = streaming;
+  $("#btnAiSend")?.classList.toggle("hidden", streaming);
+  $("#btnAiStop")?.classList.toggle("hidden", !streaming);
+}
+
+function stopAiStreaming() {
+  if (state.ai.abortCtrl) {
+    state.ai.abortCtrl.abort();
+    state.ai.abortCtrl = null;
+  }
+  setAiStreamingUi(false);
+}
+
+function createAssistantTurnContainer() {
+  const box = $("#aiMessages");
+  const empty = box.querySelector(".diff-empty");
+  if (empty) empty.remove();
+
+  const wrap = document.createElement("div");
+  wrap.className = "ai-msg ai-msg-assistant";
+  const stepsEl = document.createElement("div");
+  stepsEl.className = "ai-tool-steps";
+  const reasonEl = document.createElement("details");
+  reasonEl.className = "ai-reasoning hidden";
+  reasonEl.innerHTML = `<summary>${escHtml(I18N.t("ai.reasoningTitle"))}</summary><div class="ai-reasoning-body"></div>`;
+  const bubbleEl = document.createElement("div");
+  bubbleEl.className = "ai-bubble";
+  bubbleEl.innerHTML = `<span class="mono-muted">${escHtml(I18N.t("ai.thinking"))}</span>`;
+  wrap.appendChild(stepsEl);
+  wrap.appendChild(reasonEl);
+  wrap.appendChild(bubbleEl);
+  box.appendChild(wrap);
+  box.scrollTop = box.scrollHeight;
+  return {
+    wrap,
+    stepsEl,
+    reasonEl,
+    reasonBody: reasonEl.querySelector(".ai-reasoning-body"),
+    bubbleEl,
+    contentAcc: "",
+    reasonAcc: "",
+    toolCards: {},
+  };
+}
+
+async function applyAiRefreshScope(scope) {
+  try {
+    if (scope === "definitions" || scope === "all") {
+      await refreshDefinitionsData(false);
+      refreshDepsBadge();
+    }
+    if (scope === "monitor" || scope === "all") {
+      if (state.view === "monitor") await refreshMonitor();
+    }
+    if (scope === "dashboard" || scope === "all") {
+      if (state.view === "dashboard") await refreshDashboard();
+    }
+  } catch {
+    // 静默忽略刷新竞态
+  }
+}
+
+async function consumeAiSseResponse(response, turn) {
+  const box = $("#aiMessages");
+  if (!response.ok) {
+    let msg = `HTTP ${response.status}`;
+    try {
+      const errData = await response.json();
+      msg = errData.detail || msg;
+    } catch {}
+    turn.bubbleEl.innerHTML = `<span class="text-danger">${escHtml(msg)}</span>`;
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buf = "";
+
+  const handleEvent = (ev) => {
+    if (!ev || !ev.type) return;
+    if (ev.type === "session" && ev.session_id) {
+      state.ai.currentSessionId = ev.session_id;
+    } else if (ev.type === "reasoning_delta") {
+      turn.reasonEl.classList.remove("hidden");
+      turn.reasonAcc += ev.delta || "";
+      turn.reasonBody.textContent = turn.reasonAcc;
+    } else if (ev.type === "content_delta") {
+      turn.contentAcc += ev.delta || "";
+      turn.bubbleEl.innerHTML = renderAiMarkdown(turn.contentAcc);
+    } else if (ev.type === "tool_start") {
+      const rm = aiRiskMeta(ev.risk_level || "read");
+      const det = document.createElement("details");
+      det.className = "ai-tool-card";
+      det.innerHTML = `
+        <summary>
+          <span class="badge ${rm.cls}">${escHtml(rm.label)}</span>
+          <span class="ai-tool-name mono">${escHtml(ev.name)}</span>
+          <span class="badge badge-idle" data-tool-st>${escHtml(I18N.t("ai.toolRunning"))}</span>
+          <span class="ai-tool-meta mono" data-tool-ms></span>
+        </summary>
+        <div class="ai-tool-body">${escHtml(JSON.stringify(ev.arguments || {}, null, 2))}</div>
+      `;
+      turn.stepsEl.appendChild(det);
+      turn.toolCards[ev.tool_call_id] = det;
+    } else if (ev.type === "tool_result") {
+      let det = turn.toolCards[ev.tool_call_id];
+      const rm = aiRiskMeta(ev.risk_level || "read");
+      if (!det) {
+        det = document.createElement("details");
+        det.className = "ai-tool-card";
+        det.innerHTML = `
+          <summary>
+            <span class="badge ${rm.cls}">${escHtml(rm.label)}</span>
+            <span class="ai-tool-name mono">${escHtml(ev.name)}</span>
+            <span class="badge" data-tool-st></span>
+            <span class="ai-tool-meta mono" data-tool-ms></span>
+          </summary>
+          <div class="ai-tool-body"></div>
+        `;
+        turn.stepsEl.appendChild(det);
+        turn.toolCards[ev.tool_call_id] = det;
+      }
+      const stEl = det.querySelector("[data-tool-st]");
+      const msEl = det.querySelector("[data-tool-ms]");
+      const bodyEl = det.querySelector(".ai-tool-body");
+      const stMap = {
+        ok: { cls: "badge-ok", txt: I18N.t("ai.toolOk") },
+        error: { cls: "badge-danger", txt: I18N.t("ai.toolError") },
+        denied_readonly: { cls: "badge-warn", txt: I18N.t("ai.toolDenied") },
+        rejected: { cls: "badge-warn", txt: I18N.t("ai.toolRejected") },
+        blocked: { cls: "badge-warn", txt: I18N.t("ai.toolDenied") },
+      };
+      const stInfo = stMap[ev.status] || stMap.ok;
+      if (stEl) {
+        stEl.className = `badge ${stInfo.cls}`;
+        stEl.textContent = stInfo.txt;
+      }
+      if (msEl && ev.duration_ms !== undefined) msEl.textContent = `${ev.duration_ms}ms`;
+      if (bodyEl) {
+        bodyEl.textContent = JSON.stringify(ev.result ?? { summary: ev.summary }, null, 2);
+      }
+      if (ev.draft_proposal && ev.draft_proposal.formula_string) {
+        const key = `dp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        state.ai.draftRegistry[key] = {
+          code: ev.draft_proposal.formula_string,
+          operands: ev.draft_proposal.operands || null,
+        };
+        const card = document.createElement("div");
+        card.className = "ai-draft-card";
+        card.innerHTML = `
+          <span><strong>${escHtml(ev.draft_proposal.title || "AI 草稿")}</strong></span>
+          <button type="button" class="btn btn-xs btn-primary" data-ai-apply-code="${key}">${escHtml(I18N.t("ai.applyToEditor"))}</button>
+        `;
+        turn.stepsEl.appendChild(card);
+      }
+    } else if (ev.type === "approval_required" && ev.tool) {
+      const t = ev.tool;
+      const rm = aiRiskMeta(t.risk_level || "write");
+      const isHigh = t.risk_level === "high_write" || t.risk_level === "high_control";
+      const card = document.createElement("div");
+      card.className = `ai-approval-card ${isHigh ? "is-high" : ""}`;
+      card.innerHTML = `
+        <div class="ai-approval-head">
+          <span>${escHtml(I18N.t("ai.approvalTitle"))} · <code>${escHtml(t.name)}</code> (${escHtml(t.title || "")})</span>
+          <span class="badge ${rm.cls}">${escHtml(rm.label)}</span>
+        </div>
+        <pre class="ai-approval-args mono">${escHtml(JSON.stringify(t.arguments || {}, null, 2))}</pre>
+        <div class="ai-approval-actions">
+          <button type="button" class="btn btn-xs" data-ai-reject="${escHtml(ev.approval_id)}">${escHtml(I18N.t("ai.reject"))}</button>
+          <button type="button" class="btn btn-xs ${isHigh ? "btn-danger" : "btn-primary"}" data-ai-approve="${escHtml(ev.approval_id)}" ${!canEdit() ? "disabled" : ""}>${escHtml(I18N.t("ai.approve"))}</button>
+        </div>
+      `;
+      turn.stepsEl.appendChild(card);
+      if (!turn.contentAcc) {
+        turn.bubbleEl.innerHTML = `<span class="mono-muted">${escHtml(I18N.t("ai.approvalTitle"))}</span>`;
+      }
+    } else if (ev.type === "ui_refresh" && ev.scope) {
+      applyAiRefreshScope(ev.scope);
+    } else if (ev.type === "error") {
+      turn.bubbleEl.innerHTML = `<span class="text-danger">${escHtml(ev.message || "Error")}</span>`;
+    }
+    box.scrollTop = box.scrollHeight;
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const parts = buf.split("\n\n");
+    buf = parts.pop() || "";
+    for (const block of parts) {
+      const dataLines = block
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim());
+      if (!dataLines.length) continue;
+      try {
+        handleEvent(JSON.parse(dataLines.join("\n")));
+      } catch {}
+    }
+  }
+}
+
+async function sendAiPrompt(overrideText = null) {
+  if (state.ai.streaming) return;
+  const inp = $("#aiPromptInput");
+  const text = (overrideText !== null ? overrideText : inp?.value || "").trim();
+  if (!text) return;
+  if (overrideText === null && inp) inp.value = "";
+
+  const box = $("#aiMessages");
+  const empty = box.querySelector(".diff-empty");
+  if (empty) empty.remove();
+  const userDiv = document.createElement("div");
+  userDiv.className = "ai-msg ai-msg-user";
+  userDiv.innerHTML = `<div class="ai-bubble">${escHtml(text).replace(/\n/g, "<br/>")}</div>`;
+  box.appendChild(userDiv);
+
+  const turn = createAssistantTurnContainer();
+  const ctrl = new AbortController();
+  state.ai.abortCtrl = ctrl;
+  setAiStreamingUi(true);
+
+  try {
+    const resp = await fetch("/api/ai/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        message: text,
+        session_id: state.ai.currentSessionId,
+        model: $("#aiModelSelect")?.value || "deepseek-chat",
+        ui_context: collectAiUiContext(),
+      }),
+    });
+    await consumeAiSseResponse(resp, turn);
+    const sessRes = await apiFetch("/api/ai/sessions?limit=40");
+    state.ai.sessions = sessRes.items || [];
+    renderAiSessionSelect();
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      turn.bubbleEl.innerHTML = `<span class="text-danger">${escHtml(err.message)}</span>`;
+    }
+  } finally {
+    state.ai.abortCtrl = null;
+    setAiStreamingUi(false);
+  }
+}
+
+async function resolveAiApproval(approvalId, approved, cardEl) {
+  if (state.ai.streaming) return;
+  if (cardEl) {
+    cardEl.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  }
+  const turn = createAssistantTurnContainer();
+  const ctrl = new AbortController();
+  state.ai.abortCtrl = ctrl;
+  setAiStreamingUi(true);
+  try {
+    const resp = await fetch(`/api/ai/approvals/${encodeURIComponent(approvalId)}/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({ approved }),
+    });
+    await consumeAiSseResponse(resp, turn);
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      turn.bubbleEl.innerHTML = `<span class="text-danger">${escHtml(err.message)}</span>`;
+    }
+  } finally {
+    state.ai.abortCtrl = null;
+    setAiStreamingUi(false);
+  }
+}
+
+function triggerAiQuickTask(kind) {
+  const ctx = collectAiUiContext();
+  const prompts = {
+    health: "请帮我做一次全站公式健康巡检：调用大屏态势、异常公式列表、依赖冲突和慢计算排行，按优先级给出排查和修复建议。",
+    current: ctx.selected_formula_id
+      ? `请诊断当前选中的公式（ID=${ctx.selected_formula_id}）：检查其代码、变量绑定、执行历史与静态校核结果，如有隐患或可优化点请给出修复草稿。`
+      : "请列出当前报错或待运行的公式，并挑选最急需处理的一条做详细诊断。",
+    deps: "请分析全站公式读写依赖拓扑和 P95 慢计算排行榜，指出存在写冲突、优先级倒挂、循环依赖或超阈值的公式并给出具体优化方案。",
+    create: "请先查看工作区 SQLite 数据库与模板库，帮我设计一条新公式（请先告知有哪些库表和推荐模板，再按我确认后的测点生成草稿并试算）。",
+    audit: "请查询近期操作审计日志，总结最近的关键配置变更、版本回滚或异常登录记录。",
+  };
+  const q = prompts[kind];
+  if (!q) return;
+  if (!state.ai.config?.has_api_key) {
+    const inp = $("#aiPromptInput");
+    if (inp) inp.value = q;
+    $("#aiSettingsPanel")?.classList.remove("hidden");
+    toast(I18N.t("ai.noKeyWarn"), "warn");
+    return;
+  }
+  sendAiPrompt(q);
 }
 
 /* ---------------- 初始化入口 ---------------- */

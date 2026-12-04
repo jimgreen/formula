@@ -170,6 +170,28 @@ CREATE TABLE IF NOT EXISTS sys_audit_log (
     client_ip TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS sys_ai_session (
+    session_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '新会话',
+    model TEXT NOT NULL DEFAULT 'deepseek-chat',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sys_ai_message (
+    msg_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning TEXT NOT NULL DEFAULT '',
+    tool_calls_json TEXT NOT NULL DEFAULT '[]',
+    tool_call_id TEXT NOT NULL DEFAULT '',
+    tool_name TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sys_ai_session(session_id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_formula_define_type ON sys_formula_define(formula_type, compute_order, id);
 CREATE INDEX IF NOT EXISTS idx_formula_define_app ON sys_formula_define(target_app, enabled, compute_order);
 CREATE INDEX IF NOT EXISTS idx_formula_history_fid_time ON formula_calc_history(formula_id, epoch_ms DESC);
@@ -177,6 +199,7 @@ CREATE INDEX IF NOT EXISTS idx_formula_history_time ON formula_calc_history(epoc
 CREATE INDEX IF NOT EXISTS idx_formula_version_fid_no ON formula_version_history(formula_id, version_no DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_time ON sys_audit_log(epoch_ms DESC, audit_id DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action ON sys_audit_log(action, epoch_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_message_sid ON sys_ai_message(session_id, msg_id ASC);
 """
 
 
@@ -2367,3 +2390,190 @@ class FormulaStore:
                 ]
             )
         return buf.getvalue().encode("utf-8-sig")
+
+    # -------------------- AI 助手会话与消息持久化 --------------------
+
+    def create_ai_session(
+        self,
+        session_id: str,
+        *,
+        title: str = "新会话",
+        model: str = "deepseek-chat",
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO sys_ai_session(session_id, title, model, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (session_id, (title or "新会话")[:80], model or "deepseek-chat", now, now),
+                )
+            row = conn.execute(
+                "SELECT * FROM sys_ai_session WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            assert row is not None
+            return dict(row)
+        finally:
+            conn.close()
+
+    def list_ai_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT s.*,
+                       (SELECT COUNT(*) FROM sys_ai_message m WHERE m.session_id = s.session_id) AS msg_count
+                FROM sys_ai_session s
+                ORDER BY s.updated_at DESC
+                LIMIT ?
+                """,
+                (min(max(1, int(limit)), 200),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_ai_session(self, session_id: str) -> dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM sys_ai_session WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            return dict(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def update_ai_session(
+        self,
+        session_id: str,
+        *,
+        title: str | None = None,
+        model: str | None = None,
+    ) -> None:
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            with conn:
+                if title is not None and model is not None:
+                    conn.execute(
+                        "UPDATE sys_ai_session SET title = ?, model = ?, updated_at = ? WHERE session_id = ?",
+                        (title[:80], model, now, session_id),
+                    )
+                elif title is not None:
+                    conn.execute(
+                        "UPDATE sys_ai_session SET title = ?, updated_at = ? WHERE session_id = ?",
+                        (title[:80], now, session_id),
+                    )
+                elif model is not None:
+                    conn.execute(
+                        "UPDATE sys_ai_session SET model = ?, updated_at = ? WHERE session_id = ?",
+                        (model, now, session_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE sys_ai_session SET updated_at = ? WHERE session_id = ?",
+                        (now, session_id),
+                    )
+        finally:
+            conn.close()
+
+    def delete_ai_session(self, session_id: str) -> bool:
+        conn = self._connect()
+        try:
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM sys_ai_session WHERE session_id = ?", (session_id,)
+                )
+                return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def append_ai_message(
+        self,
+        session_id: str,
+        *,
+        role: str,
+        content: str = "",
+        reasoning: str = "",
+        tool_calls: list[dict[str, Any]] | None = None,
+        tool_call_id: str = "",
+        tool_name: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        conn = self._connect()
+        try:
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO sys_ai_message(
+                        session_id, role, content, reasoning, tool_calls_json,
+                        tool_call_id, tool_name, meta_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session_id,
+                        role,
+                        content or "",
+                        reasoning or "",
+                        json.dumps(tool_calls or [], ensure_ascii=False),
+                        tool_call_id or "",
+                        tool_name or "",
+                        json.dumps(meta or {}, ensure_ascii=False),
+                        now,
+                    ),
+                )
+                conn.execute(
+                    "UPDATE sys_ai_session SET updated_at = ? WHERE session_id = ?",
+                    (now, session_id),
+                )
+                mid = int(cur.lastrowid)
+            return {
+                "msg_id": mid,
+                "session_id": session_id,
+                "role": role,
+                "content": content or "",
+                "reasoning": reasoning or "",
+                "tool_calls": tool_calls or [],
+                "tool_call_id": tool_call_id or "",
+                "tool_name": tool_name or "",
+                "meta": meta or {},
+                "created_at": now,
+            }
+        finally:
+            conn.close()
+
+    def list_ai_messages(self, session_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT * FROM sys_ai_message
+                WHERE session_id = ?
+                ORDER BY msg_id ASC
+                LIMIT ?
+                """,
+                (session_id, min(max(1, int(limit)), 500)),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                out.append(
+                    {
+                        "msg_id": r["msg_id"],
+                        "session_id": r["session_id"],
+                        "role": r["role"],
+                        "content": r["content"],
+                        "reasoning": r["reasoning"],
+                        "tool_calls": json.loads(r["tool_calls_json"] or "[]"),
+                        "tool_call_id": r["tool_call_id"],
+                        "tool_name": r["tool_name"],
+                        "meta": json.loads(r["meta_json"] or "{}"),
+                        "created_at": r["created_at"],
+                    }
+                )
+            return out
+        finally:
+            conn.close()

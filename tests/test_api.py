@@ -220,7 +220,7 @@ def test_manual_page_and_downloads(tmp_path: Path):
             assert "项目背景、设计目的与产品特征" in r_page.text
             assert "项目总结" in r_page.text
             referenced = re.findall(r'/static/manual_assets/([^"\']+)', r_page.text)
-            assert len(referenced) >= 42, f"预期至少 42 张截图，实际 {len(referenced)}"
+            assert len(referenced) >= 43, f"预期至少 43 张截图，实际 {len(referenced)}"
             assets_dir = Path(__file__).resolve().parent.parent / "formula" / "web" / "manual_assets"
             for name in referenced:
                 assert (assets_dir / name).is_file(), f"缺少说明书截图资源: {name}"
@@ -230,7 +230,7 @@ def test_manual_page_and_downloads(tmp_path: Path):
             assert r_html.status_code == 200
             assert "attachment" in r_html.headers.get("content-disposition", "")
             assert "Formula_Studio_Manual.html" in r_html.headers.get("content-disposition", "")
-            assert r_html.text.count("data:image/png;base64,") >= 42
+            assert r_html.text.count("data:image/png;base64,") >= 43
             assert "/static/manual_assets/" not in r_html.text
 
             # 3. 高清矢量 PDF 下载（35 图完整渲染）

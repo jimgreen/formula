@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.routing import Route
 
+from .ai_harness import AgentHarness
 from .auth import AUTH_COOKIE_NAME, SESSION_TTL_SECONDS, AuthManager
 from .engine import FormulaEngine
 from .manual_export import render_manual_pdf, render_standalone_manual_html
@@ -186,6 +188,37 @@ class MessageBusSimulateRequest(BaseModel):
     write_back: bool | None = None
 
 
+class AIConfigUpdateRequest(BaseModel):
+    api_key: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    temperature: float | None = Field(default=None, ge=0.0, le=1.5)
+    max_steps: int | None = Field(default=None, ge=2, le=16)
+    approval_mode: str | None = None
+
+
+class AITestRequest(BaseModel):
+    api_key: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+
+
+class AISessionCreateRequest(BaseModel):
+    title: str = "新会话"
+    model: str | None = None
+
+
+class AIChatRequest(BaseModel):
+    message: str
+    session_id: str | None = None
+    model: str | None = None
+    ui_context: dict[str, Any] = Field(default_factory=dict)
+
+
+class AIApprovalResolveRequest(BaseModel):
+    approved: bool
+
+
 def create_app(
     *,
     formula_db: str | Path | None = None,
@@ -201,6 +234,7 @@ def create_app(
     engine = FormulaEngine(formula_db=formula_db, workspace_root=workspace_root)
     scheduler = FormulaScheduler(engine, tick_seconds=scheduler_tick)
     bus = MessageBusManager(engine)
+    ai_harness = AgentHarness(engine, scheduler=scheduler, bus=bus)
     effective_auth_mode = (
         auth_mode if auth_mode is not None else os.environ.get("FORMULA_AUTH_MODE", "optional")
     )
@@ -257,6 +291,7 @@ def create_app(
     app.state.auth = auth
     app.state.bus = bus
     app.state.mcp = mcp_server
+    app.state.ai_harness = ai_harness
 
     if mcp_asgi_handler is not None:
         # 同时挂载 POST /mcp 与 POST /api/mcp（Streamable HTTP，零 307 重定向）
@@ -511,6 +546,7 @@ def create_app(
                 "tool_prefix": mcp_tool_prefix,
                 "read_only": mcp_read_only,
             },
+            "ai": ai_harness.get_public_config(),
         }
 
     # -------------------- 分类 CRUD --------------------
@@ -1354,5 +1390,132 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # -------------------- DeepSeek + Agent Harness AI 助手 --------------------
+
+    def _sse_pack(event: dict[str, Any]) -> str:
+        ev_type = event.get("type", "message")
+        return f"event: {ev_type}\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+
+    @app.get("/api/ai/config")
+    def api_ai_get_config():
+        return ai_harness.get_public_config()
+
+    @app.put("/api/ai/config")
+    def api_ai_update_config(
+        req: AIConfigUpdateRequest,
+        request: Request,
+        session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        patch = req.model_dump(exclude_none=True)
+        saved = ai_harness.update_config(patch)
+        _audit(
+            request,
+            session,
+            "ai.config",
+            target_type="ai_harness",
+            target_name=saved["model"],
+            detail={
+                "model": saved["model"],
+                "base_url": saved["base_url"],
+                "approval_mode": saved["approval_mode"],
+                "max_steps": saved["max_steps"],
+                "has_api_key": saved["has_api_key"],
+            },
+        )
+        return saved
+
+    @app.post("/api/ai/test")
+    async def api_ai_test_connection(
+        req: AITestRequest | None = None,
+        _session: dict[str, Any] = Depends(_require_engineer),
+    ):
+        try:
+            override = req.model_dump(exclude_none=True) if req is not None else {}
+            return await ai_harness.test_connection(override)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/ai/sessions")
+    def api_ai_list_sessions(limit: int = Query(default=40, ge=1, le=200)):
+        return {"items": engine.store.list_ai_sessions(limit=limit)}
+
+    @app.post("/api/ai/sessions")
+    def api_ai_create_session(req: AISessionCreateRequest | None = None):
+        sid = f"ai_{uuid.uuid4().hex[:12]}"
+        model = (req.model if req and req.model else ai_harness.get_public_config()["model"])
+        title = (req.title if req and req.title else "新会话")
+        return engine.store.create_ai_session(sid, title=title, model=model)
+
+    @app.get("/api/ai/sessions/{session_id}/messages")
+    def api_ai_list_messages(session_id: str, limit: int = Query(default=200, ge=1, le=500)):
+        sess = engine.store.get_ai_session(session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail=f"AI 会话不存在: {session_id}")
+        return {
+            "session": sess,
+            "items": engine.store.list_ai_messages(session_id, limit=limit),
+        }
+
+    @app.delete("/api/ai/sessions/{session_id}")
+    def api_ai_delete_session(session_id: str):
+        deleted = engine.store.delete_ai_session(session_id)
+        return {"deleted": deleted, "session_id": session_id}
+
+    @app.post("/api/ai/chat/stream")
+    async def api_ai_chat_stream(req: AIChatRequest, request: Request):
+        """流式 SSE 对话入口（结合当前用户角色执行 Harness 只读拦截或人工审批门控）。"""
+        sess = _get_session(request)
+
+        async def _gen():
+            async for ev in ai_harness.chat_stream(
+                message=req.message,
+                session_id=req.session_id,
+                model_override=req.model,
+                ui_context=req.ui_context,
+                actor=sess.get("username") or "engineer",
+                role=sess.get("role") or "viewer",
+                can_edit=bool(sess.get("can_edit")),
+            ):
+                yield _sse_pack(ev)
+
+        return StreamingResponse(
+            _gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.post("/api/ai/approvals/{approval_id}/resolve")
+    async def api_ai_resolve_approval(
+        approval_id: str,
+        req: AIApprovalResolveRequest,
+        request: Request,
+    ):
+        """工程师批准或拒绝挂起的高危写/控机工具调用，并以 SSE 流式续跑后续推理。"""
+        sess = _require_engineer(request) if req.approved else _get_session(request)
+
+        async def _gen():
+            async for ev in ai_harness.resolve_approval_stream(
+                approval_id=approval_id,
+                approved=req.approved,
+                actor=sess.get("username") or "engineer",
+                role=sess.get("role") or "viewer",
+                can_edit=bool(sess.get("can_edit")),
+            ):
+                yield _sse_pack(ev)
+
+        return StreamingResponse(
+            _gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     return app
