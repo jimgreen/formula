@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261204-01" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261204-04" />
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -26,20 +26,18 @@
       </div>
 
       <div class="header-tools">
-        <button type="button" id="btnToggleSchedTop" class="btn btn-compact btn-status">
-          <span class="status-dot" id="schedDotTop"></span>
-          <span id="schedLabelTop" data-i18n="sched.stopped">调度停止</span>
+        <button type="button" id="btnToggleSchedTop" class="btn btn-compact btn-icon-only btn-status filter-trigger-btn" data-i18n-title="sched.stopped" aria-label="Scheduler">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+          <span class="status-dot icon-status-dot" id="schedDotTop"></span>
         </button>
 
-        <button type="button" id="btnOpenDeps" class="btn btn-compact">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l3 8.2M16 7.5l-3 8.2"/></svg>
-          <span data-i18n="action.deps">依赖拓扑</span>
-          <span id="depsAlertBadge" class="badge badge-danger hidden">0</span>
+        <button type="button" id="btnOpenDeps" class="btn btn-compact btn-icon-only filter-trigger-btn" data-i18n-title="action.deps" aria-label="Dependencies">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l3 8.2M16 7.5l-3 8.2"/></svg>
+          <span id="depsAlertBadge" class="filter-dot is-danger hidden">0</span>
         </button>
 
-        <button type="button" id="btnCalcAllTop" class="btn btn-compact btn-primary" data-i18n-title="action.calcAllTitle">
+        <button type="button" id="btnCalcAllTop" class="btn btn-compact btn-icon-only btn-primary" data-i18n-title="action.calcAllTitle" aria-label="Calculate All">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-          <span data-i18n="action.calcAll">全量计算</span>
         </button>
 
         <span class="live-clock mono" id="liveClock">--:--:--</span>
@@ -59,9 +57,8 @@
           <button type="button" id="btnOpenAudit" class="btn btn-compact btn-icon-only" data-i18n-title="audit.title" aria-label="Audit Log">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
           </button>
-          <button type="button" id="btnAuthRole" class="btn btn-compact btn-role" data-i18n-title="auth.title" aria-label="Role and Auth">
+          <button type="button" id="btnAuthRole" class="btn btn-compact btn-icon-only btn-role" data-i18n-title="auth.title" aria-label="Role and Auth">
             <svg class="ico" id="authRoleIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
-            <span id="authRoleLabel" data-i18n="auth.roleEngineer">工程师</span>
           </button>
           <button type="button" id="btnManual" class="btn btn-compact btn-icon-only" data-i18n-title="manual.title" aria-label="User Manual" aria-haspopup="true" aria-expanded="false">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -88,9 +85,8 @@
         <div class="side-header">
           <div class="side-title" data-i18n="nav.workbench">工作台</div>
           <div class="side-header-ops">
-            <button type="button" id="btnSidebarMode" class="side-mode-btn" data-i18n-title="sidebar.modeSwitch">
+            <button type="button" id="btnSidebarMode" class="side-icon-btn" data-i18n-title="sidebar.modeSwitch" aria-label="Sidebar Mode">
               <svg class="ico" id="sidebarModeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
-              <span id="sidebarModeLabel" data-i18n="sidebar.overlay">悬浮</span>
             </button>
             <button type="button" id="btnSidebarRail" class="side-icon-btn side-rail-btn" data-i18n-title="sidebar.railToggle" aria-label="Collapse to icon rail" aria-pressed="false">
               <svg class="ico side-rail-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><polyline points="15 9 12 12 15 15"/></svg>
@@ -323,9 +319,8 @@
                     <div class="hud-pct"><strong id="dashHudPct">100</strong><span>%</span></div>
                     <div class="hud-sub" id="dashHudSub">OK 0 / 0 · 0.00 ms</div>
                     <div class="hud-actions">
-                      <button type="button" id="btnDashCalcAll" class="btn btn-xs btn-primary" data-i18n-title="action.calcAllTitle">
+                      <button type="button" id="btnDashCalcAll" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="action.calcAllTitle" aria-label="Calculate All">
                         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                        <span data-i18n="action.calcAll">全量计算</span>
                       </button>
                       <button type="button" id="btnDashMonitor" class="btn btn-xs btn-icon-only" data-i18n-title="nav.monitor" aria-label="Monitor">
                         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -382,13 +377,11 @@
                   <input type="search" id="defSearchInput" class="input-compact input-search" data-i18n-placeholder="def.searchPlaceholder" placeholder="编码 / 名称 / 表达式..." />
                 </div>
                 <div class="toolbar-group">
-                  <button type="button" id="btnAddFormula" class="btn btn-compact btn-primary" data-i18n-title="action.newFormula">
+                  <button type="button" id="btnAddFormula" class="btn btn-compact btn-icon-only btn-primary" data-i18n-title="action.newFormula" aria-label="New Formula">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                    <span data-i18n="action.newFormula">新建公式</span>
                   </button>
-                  <button type="button" id="btnOpenTemplates" class="btn btn-compact" data-i18n-title="tpl.title">
+                  <button type="button" id="btnOpenTemplates" class="btn btn-compact btn-icon-only" data-i18n-title="tpl.title" aria-label="Templates">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                    <span data-i18n="tpl.btn">模板库</span>
                   </button>
                   <button type="button" id="btnCopyFormula" class="btn btn-compact btn-icon-only" data-i18n-title="action.copy" aria-label="Copy">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -473,9 +466,8 @@
                   <button type="button" id="btnCalcSelected" class="btn btn-compact btn-icon-only" data-i18n-title="action.calcWrite" aria-label="Run and Write">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                   </button>
-                  <button type="button" id="btnSaveFormula" class="btn btn-compact btn-primary" data-i18n-title="action.save">
+                  <button type="button" id="btnSaveFormula" class="btn btn-compact btn-icon-only btn-primary" data-i18n-title="action.save" aria-label="Save">
                     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                    <span data-i18n="action.save">保存</span>
                   </button>
                 </div>
               </div>
@@ -910,7 +902,9 @@
             <input type="checkbox" id="chkDepsEnabledOnly" checked />
             <span data-i18n="filter.enabled">已启用</span>
           </label>
-          <button type="button" id="btnRefreshDeps" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
+          <button type="button" id="btnRefreshDeps" class="btn btn-xs btn-icon-only" data-i18n-title="action.refresh" aria-label="Refresh">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
           <button type="button" id="btnCloseDeps" class="icon-btn">✕</button>
         </div>
       </div>
@@ -951,7 +945,9 @@
               <span class="subbar-title" id="versionsDiffTitle">—</span>
               <span class="mono-tag" id="versionsDiffStats">—</span>
             </div>
-            <button type="button" id="btnRollbackVersion" class="btn btn-xs btn-danger-ghost" disabled data-i18n="versions.rollback">回滚到此版本</button>
+            <button type="button" id="btnRollbackVersion" class="btn btn-xs btn-icon-only btn-danger-ghost" disabled data-i18n-title="versions.rollback" aria-label="Rollback">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+            </button>
           </div>
           <div class="versions-meta-diff" id="versionsMetaDiff"></div>
           <div class="versions-code-diff mono" id="versionsCodeDiff"></div>
@@ -973,14 +969,18 @@
             <span data-i18n="perf.threshold">告警阈值 (ms)</span>
             <input type="number" id="perfThresholdInput" class="input-compact input-threshold mono" min="0.5" max="60000" step="0.5" value="50" />
           </label>
-          <button type="button" id="btnSavePerfThreshold" class="btn btn-xs btn-primary" data-i18n="action.save">保存</button>
+          <button type="button" id="btnSavePerfThreshold" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="action.save" aria-label="Save">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          </button>
           <select id="perfSortSelect" class="select-compact" aria-label="Sort by">
             <option value="p95_ms" data-i18n="perf.sortP95">按 P95</option>
             <option value="max_ms" data-i18n="perf.sortMax">按最大耗时</option>
             <option value="avg_ms" data-i18n="perf.sortAvg">按均值</option>
             <option value="slow_count" data-i18n="perf.sortSlow">按慢次数</option>
           </select>
-          <button type="button" id="btnRefreshPerf" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
+          <button type="button" id="btnRefreshPerf" class="btn btn-xs btn-icon-only" data-i18n-title="action.refresh" aria-label="Refresh">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
           <button type="button" id="btnClosePerf" class="icon-btn">✕</button>
         </div>
       </div>
@@ -1016,11 +1016,13 @@
           <span class="mono-tag" id="eventsWatchTag">—</span>
         </div>
         <div class="modal-foot-actions">
-          <button type="button" id="btnToggleEventWatch" class="btn btn-xs btn-status">
-            <span class="status-dot" id="eventWatchModalDot"></span>
-            <span id="eventWatchModalLabel" data-i18n="events.watchOn">监听开启</span>
+          <button type="button" id="btnToggleEventWatch" class="btn btn-xs btn-icon-only btn-status filter-trigger-btn" data-i18n-title="events.watchOn" aria-label="Toggle DB Watch">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span class="status-dot icon-status-dot" id="eventWatchModalDot"></span>
           </button>
-          <button type="button" id="btnRefreshEvents" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
+          <button type="button" id="btnRefreshEvents" class="btn btn-xs btn-icon-only" data-i18n-title="action.refresh" aria-label="Refresh">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
           <button type="button" id="btnCloseEvents" class="icon-btn">✕</button>
         </div>
       </div>
@@ -1034,7 +1036,9 @@
           <input type="checkbox" id="chkEventWriteBack" checked />
           <span data-i18n="events.writeBack">写回库</span>
         </label>
-        <button type="button" id="btnFireEventNow" class="btn btn-compact btn-primary" data-i18n="events.fireNow">立即触发</button>
+        <button type="button" id="btnFireEventNow" class="btn btn-compact btn-icon-only btn-primary" data-i18n-title="events.fireNow" aria-label="Fire Event Now">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </button>
       </div>
       <div class="subbar events-tabs-bar">
         <div class="tabs-inline">
@@ -1096,8 +1100,12 @@
             <span data-i18n="events.writeBack">写回库</span>
           </label>
           <div class="bus-top-actions">
-            <button type="button" id="btnSaveBusConfig" class="btn btn-xs" data-i18n="action.save">保存</button>
-            <button type="button" id="btnToggleBusRun" class="btn btn-xs btn-primary" data-i18n="bus.start">启动直连</button>
+            <button type="button" id="btnSaveBusConfig" class="btn btn-xs btn-icon-only" data-i18n-title="action.save" aria-label="Save Bus Config">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            </button>
+            <button type="button" id="btnToggleBusRun" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="bus.start" aria-label="Start or Stop Bus">
+              <svg class="ico" id="busRunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            </button>
           </div>
         </div>
 
@@ -1136,8 +1144,12 @@
           <div class="subbar">
             <span class="subbar-title" data-i18n="bus.simulateTitle">模拟消息注入联调 (JSON)</span>
             <div class="subbar-actions">
-              <button type="button" id="btnBusFillSample" class="btn btn-xs" data-i18n="bus.fillSample">填入示例</button>
-              <button type="button" id="btnBusSimulate" class="btn btn-xs btn-primary" data-i18n="bus.simulateSend">发送模拟消息</button>
+              <button type="button" id="btnBusFillSample" class="btn btn-xs btn-icon-only" data-i18n-title="bus.fillSample" aria-label="Fill Sample">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              </button>
+              <button type="button" id="btnBusSimulate" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="bus.simulateSend" aria-label="Send Simulated Message">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
             </div>
           </div>
           <textarea id="busSimPayload" class="bus-sim-textarea mono" spellcheck="false" rows="4" placeholder='{"db_path": "realtime/scada/analog.db", "table_name": "meas_analog", "column_name": "value"}'></textarea>
@@ -1218,7 +1230,9 @@
               <span class="subbar-title" id="tplDetailTitle">—</span>
               <span class="mono-tag" id="tplDetailMeta">—</span>
             </div>
-            <button type="button" id="btnDeleteTemplate" class="btn btn-xs btn-danger-ghost hidden" data-i18n="action.delete">删除</button>
+            <button type="button" id="btnDeleteTemplate" class="btn btn-xs btn-icon-only btn-danger-ghost hidden" data-i18n-title="action.delete" aria-label="Delete Template">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            </button>
           </div>
           <div class="tpl-desc-bar" id="tplDetailDesc"></div>
           <pre class="tpl-code-preview mono" id="tplDetailCode">—</pre>
@@ -1236,8 +1250,12 @@
             </table>
           </div>
           <div class="modal-foot">
-            <button type="button" id="btnFillDraftTemplate" class="btn btn-compact" data-i18n="tpl.fillDraft">填入当前草稿</button>
-            <button type="button" id="btnApplyNewTemplate" class="btn btn-compact btn-primary" data-i18n="tpl.applyNew">套用并新建公式</button>
+            <button type="button" id="btnFillDraftTemplate" class="btn btn-compact btn-icon-only" data-i18n-title="tpl.fillDraft" aria-label="Load into Editor">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </button>
+            <button type="button" id="btnApplyNewTemplate" class="btn btn-compact btn-icon-only btn-primary" data-i18n-title="tpl.applyNew" aria-label="Create Formula from Template">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
           </div>
         </div>
       </div>
@@ -1253,9 +1271,15 @@
           <span class="mono-tag" id="auditTotalTag">0</span>
         </div>
         <div class="modal-foot-actions">
-          <button type="button" id="btnExportAuditCsv" class="btn btn-xs" data-i18n="audit.exportCsv">导出 CSV</button>
-          <button type="button" id="btnExportAuditJson" class="btn btn-xs" data-i18n="audit.exportJson">导出 JSON</button>
-          <button type="button" id="btnRefreshAudit" class="btn btn-xs" data-i18n="action.refresh">刷新</button>
+          <button type="button" id="btnExportAuditCsv" class="btn btn-xs btn-icon-only" data-i18n-title="audit.exportCsv" aria-label="Export CSV">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/></svg>
+          </button>
+          <button type="button" id="btnExportAuditJson" class="btn btn-xs btn-icon-only" data-i18n-title="audit.exportJson" aria-label="Export JSON">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1"/></svg>
+          </button>
+          <button type="button" id="btnRefreshAudit" class="btn btn-xs btn-icon-only" data-i18n-title="action.refresh" aria-label="Refresh">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
           <button type="button" id="btnCloseAudit" class="icon-btn">✕</button>
         </div>
       </div>
@@ -1266,7 +1290,9 @@
         <select id="auditActionFilter" class="select-compact" aria-label="Action Filter"></select>
         <select id="auditActorFilter" class="select-compact" aria-label="Actor Filter"></select>
         <input type="search" id="auditSearchInput" class="input-compact input-search" data-i18n-placeholder="audit.searchPlaceholder" placeholder="对象 / 详情关键词..." />
-        <button type="button" id="btnQueryAudit" class="btn btn-xs btn-primary" data-i18n="audit.query">查询</button>
+        <button type="button" id="btnQueryAudit" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="audit.query" aria-label="Query">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
       </div>
       <div class="table-wrap modal-table-body">
         <table class="grid-table">
@@ -1316,13 +1342,20 @@
     </div>
   </div>
 
-  <!-- ================= 模态弹窗 14：DeepSeek + Agent Harness AI 助手 ================= -->
-  <div id="aiModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal modal-xl ai-modal">
-      <div class="modal-head ai-modal-head">
+  <!-- ================= 模态弹窗 14：DeepSeek + Agent Harness AI 助手（可调大小/历史侧栏/独立结果页/排队与实时插入） ================= -->
+  <div id="aiModal" class="modal-backdrop ai-modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="aiModalDialog" class="modal ai-modal">
+      <!-- 内容裁切内壳（保留圆角裁切，同时允许外层 8 向缩放热区自由骑跨边框不被圆角截断） -->
+      <div class="ai-modal-inner">
+      <!-- 顶栏（支持拖拽移动窗口、双击最大化/还原） -->
+      <div id="aiModalHead" class="modal-head ai-modal-head">
         <div class="modal-head-left">
+          <button type="button" id="btnAiToggleSidebar" class="btn btn-xs btn-icon-only" data-i18n-title="ai.sidebarToggle" aria-label="Toggle History Sidebar">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          </button>
           <h3 class="modal-title" data-i18n="ai.title">AI 公式助手</h3>
           <span class="mono-tag" id="aiCtxTag">—</span>
+          <button type="button" id="btnAiClientId" class="ai-client-pill mono" data-i18n-title="ai.clientIdTip" aria-label="AI Client ID">—</button>
           <span class="badge badge-warn hidden" id="aiNoKeyBadge" data-i18n="ai.noKeyWarn">未配 Key</span>
         </div>
         <div class="modal-foot-actions">
@@ -1331,12 +1364,19 @@
             <option value="deepseek-reasoner">deepseek-reasoner</option>
           </select>
           <select id="aiSessionSelect" class="select-compact ai-session-sel" aria-label="AI Session"></select>
-          <button type="button" id="btnAiNewSession" class="btn btn-xs" data-i18n="ai.newSession">新会话</button>
+          <button type="button" id="btnAiNewSession" class="btn btn-xs btn-icon-only" data-i18n-title="ai.newSession" aria-label="New Chat">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
           <button type="button" id="btnAiDelSession" class="btn btn-xs btn-danger-ghost btn-icon-only" data-i18n-title="ai.deleteSession" aria-label="Delete Session">
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
           </button>
-          <button type="button" id="btnAiToggleSettings" class="btn btn-xs" data-i18n="ai.settings">设置</button>
-          <button type="button" id="btnCloseAi" class="icon-btn">✕</button>
+          <button type="button" id="btnAiToggleSettings" class="btn btn-xs btn-icon-only" data-i18n-title="ai.settings" aria-label="Settings">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button type="button" id="btnAiMaxToggle" class="btn btn-xs btn-icon-only" data-i18n-title="ai.maximize" aria-label="Maximize or Restore">
+            <svg class="ico" id="aiMaxIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          </button>
+          <button type="button" id="btnCloseAi" class="icon-btn" aria-label="Close">✕</button>
         </div>
       </div>
 
@@ -1367,33 +1407,215 @@
         <div class="ai-settings-actions">
           <span class="mono-muted" id="aiConfigStatusTag">—</span>
           <div class="modal-foot-actions">
-            <button type="button" id="btnAiTestConn" class="btn btn-xs" data-i18n="ai.testConn">测试连通</button>
-            <button type="button" id="btnAiSaveConfig" class="btn btn-xs btn-primary" data-i18n="action.save">保存</button>
+            <button type="button" id="btnAiTestConn" class="btn btn-xs btn-icon-only" data-i18n-title="ai.testConn" aria-label="Test Connection">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            </button>
+            <button type="button" id="btnAiSaveConfig" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="action.save" aria-label="Save">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- 快捷实用场景任务栏 -->
-      <div class="ai-quick-bar">
-        <button type="button" class="ai-quick-chip" data-ai-quick="health" data-i18n="ai.quickHealth">全站健康巡检</button>
-        <button type="button" class="ai-quick-chip" data-ai-quick="current" data-i18n="ai.quickCurrent">诊断当前公式</button>
-        <button type="button" class="ai-quick-chip" data-ai-quick="deps" data-i18n="ai.quickDepsPerf">查依赖与慢计算</button>
-        <button type="button" class="ai-quick-chip" data-ai-quick="create" data-i18n="ai.quickCreate">按需求生成公式</button>
-        <button type="button" class="ai-quick-chip" data-ai-quick="audit" data-i18n="ai.quickAudit">复核近期变更</button>
-      </div>
+      <!-- 主体外壳：左侧历史指令栏（可显隐/可嵌入/可悬浮/可调宽） + 右侧工作台 -->
+      <div id="aiBodyShell" class="ai-body-shell">
+        <div id="aiSbBackdrop" class="ai-sb-backdrop"></div>
+        <aside id="aiHistSidebar" class="ai-hist-sidebar" aria-label="AI Command History">
+          <div class="ai-sb-head">
+            <div class="ai-sb-title-wrap">
+              <span class="ai-sb-title" data-i18n="ai.sidebarTitle">历史指令</span>
+              <span class="ai-sb-count mono" id="aiSbCount">0</span>
+            </div>
+            <div class="ai-sb-actions">
+              <button type="button" id="btnAiSbRefresh" class="icon-btn" data-i18n-title="action.refresh" aria-label="Refresh">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              </button>
+              <button type="button" id="btnAiSbMode" class="icon-btn" data-i18n-title="ai.sidebarFloat" aria-label="Dock or Float">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+              </button>
+              <button type="button" id="btnAiSbClearAll" class="icon-btn ai-icon-danger" data-i18n-title="ai.sidebarClearAll" aria-label="Clear History">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              </button>
+              <button type="button" id="btnAiSbClose" class="icon-btn" data-i18n-title="ai.sidebarHide" aria-label="Hide Sidebar">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="ai-sb-search-bar">
+            <div class="ai-sb-search-row">
+              <input type="search" id="aiSbSearch" class="input-compact ai-sb-search-input" data-i18n-placeholder="ai.sidebarSearch" placeholder="筛选历史指令..." />
+              <button type="button" id="btnAiSbReset" class="icon-btn ai-sb-reset hidden" data-i18n-title="filter.reset" aria-label="Reset">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+            <div class="ai-sb-filter-row">
+              <select id="aiSbTimeFilter" class="select-compact ai-sb-filter-sel" aria-label="Time Filter">
+                <option value="all" data-i18n="ai.filterAllTime">全部时间</option>
+                <option value="today" data-i18n="ai.filterToday">今天</option>
+                <option value="24h" data-i18n="ai.filter24h">近24h</option>
+                <option value="7d" data-i18n="ai.filter7d">近7天</option>
+                <option value="30d" data-i18n="ai.filter30d">近30天</option>
+              </select>
+              <select id="aiSbStatusFilter" class="select-compact ai-sb-filter-sel" aria-label="Status Filter">
+                <option value="all" data-i18n="ai.filterStatusAll">全部状态</option>
+                <option value="done" data-i18n="ai.filterStatusDone">已完成</option>
+                <option value="working" data-i18n="ai.filterStatusWorking">执行中</option>
+                <option value="error" data-i18n="ai.filterStatusError">失败</option>
+                <option value="cancelled" data-i18n="ai.filterStatusCancelled">已中止</option>
+              </select>
+            </div>
+          </div>
+          <div id="aiSbList" class="ai-sb-list" role="listbox">
+            <div id="aiSbIndicator" class="ai-sb-indicator"></div>
+          </div>
+          <div id="aiSbResizer" class="ai-sb-resizer" data-i18n-title="ai.resizerTip"></div>
+        </aside>
 
-      <!-- 对话消息与工具/审批流区 -->
-      <div id="aiMessages" class="ai-messages"></div>
+        <!-- 右侧主工作台：单行分页栏（日志/结果/分屏） + 内容区 + 等候序列与输入区 -->
+        <div class="ai-workspace">
+          <div class="ai-stage-tab-bar">
+            <div class="ai-tab-group" role="tablist">
+              <button type="button" id="aiTabLog" class="ai-tab-btn is-active" role="tab" aria-selected="true">
+                <span data-i18n="ai.tabLog">日志</span>
+                <span id="aiBadgeLog" class="ai-tab-pill hidden"></span>
+              </button>
+              <button type="button" id="aiTabResult" class="ai-tab-btn" role="tab" aria-selected="false">
+                <span data-i18n="ai.tabResult">结果</span>
+                <span id="aiBadgeResult" class="ai-tab-pill ai-tab-pill-ok hidden"></span>
+              </button>
+              <button type="button" id="aiTabSplit" class="ai-tab-btn ai-tab-split" role="tab" aria-selected="false" data-i18n-title="ai.tabSplitTip">
+                <span data-i18n="ai.tabSplit">分屏</span>
+              </button>
+            </div>
 
-      <!-- 底部紧凑输入栏 -->
-      <div class="ai-composer">
-        <textarea id="aiPromptInput" class="ai-prompt-input" rows="2" data-i18n-placeholder="ai.inputPlaceholder" placeholder="输入需求或问题（Enter 发送，Shift+Enter 换行）..."></textarea>
-        <div class="ai-composer-ops">
-          <button type="button" id="btnAiStop" class="btn btn-compact btn-danger-ghost hidden" data-i18n="ai.stop">停止</button>
-          <button type="button" id="btnAiSend" class="btn btn-compact btn-primary" data-i18n="ai.send">发送</button>
+            <!-- 独立结果页工具栏（纯图标 + 即时 Tooltip） -->
+            <div id="aiResultTools" class="ai-result-tools hidden">
+              <button type="button" id="btnAiResPrev" class="btn btn-xs btn-icon-only" data-i18n-title="ai.resPrev" aria-label="Previous Result" disabled>
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <button type="button" id="btnAiResNext" class="btn btn-xs btn-icon-only" data-i18n-title="ai.resNext" aria-label="Next Result" disabled>
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+              <span id="aiResultTag" class="ai-result-tag mono">—</span>
+              <button type="button" id="btnAiResMode" class="btn btn-xs btn-icon-only hidden" data-i18n-title="ai.resSource" aria-label="Toggle Source or Render">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              </button>
+              <button type="button" id="btnAiResCopy" class="btn btn-xs btn-icon-only" data-i18n-title="ai.resCopy" aria-label="Copy Result">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button type="button" id="btnAiResPrint" class="btn btn-xs btn-icon-only" data-i18n-title="ai.resPrint" aria-label="Print">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              </button>
+              <button type="button" id="btnAiResFullscreen" class="btn btn-xs btn-icon-only" data-i18n-title="ai.resFullscreen" aria-label="Fullscreen Result">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+              <button type="button" id="btnAiResOpenExt" class="btn btn-xs btn-icon-only hidden" data-i18n-title="ai.resOpenExt" aria-label="Open in New Tab">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              </button>
+              <button type="button" id="btnAiResDownload" class="btn btn-xs btn-icon-only btn-primary" data-i18n-title="ai.resDownload" aria-label="Download">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- 上方主区：日志页 + 分屏调宽条 + 独立结果页 -->
+          <div id="aiStageBody" class="ai-stage-body">
+            <div id="aiPaneLog" class="ai-tab-pane is-active" role="tabpanel">
+              <div id="aiMessages" class="ai-messages"></div>
+              <button type="button" id="btnAiScrollBottom" class="ai-scroll-bottom hidden" data-i18n-title="ai.scrollBottom" aria-label="Scroll to bottom">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </div>
+            <div id="aiSplitResizer" class="ai-split-resizer" data-i18n-title="ai.resizerTip"></div>
+            <div id="aiPaneResult" class="ai-tab-pane" role="tabpanel">
+              <div id="aiResultViewport" class="ai-result-viewport">
+                <div class="ai-result-empty" data-i18n="ai.resEmpty">选择左侧历史指令或发送新指令查看结果</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 下方固定：等候队列托盘 + 快捷场景 + 输入区 -->
+          <div class="ai-composer-wrap">
+            <!-- 等候指令序列托盘（支持显式入队或任务运行中自动入队，支持排序/插入当前/撤回/删除） -->
+            <div id="aiQueuePanel" class="ai-queue-panel hidden" aria-label="Queued Commands">
+              <div id="aiQueueHead" class="ai-queue-head">
+                <div class="ai-queue-head-left">
+                  <span class="ai-queue-title" data-i18n="ai.queueTitle">等候序列</span>
+                  <span id="aiQueueCount" class="ai-queue-count mono">0</span>
+                </div>
+                <div class="ai-queue-head-ops">
+                  <button type="button" id="btnAiQueueRun" class="ai-queue-btn" data-i18n-title="ai.queueRunAll" aria-label="Run Queue">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                  </button>
+                  <button type="button" id="btnAiQueueClear" class="ai-queue-btn is-del" data-i18n-title="ai.queueClear" aria-label="Clear Queue">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                  </button>
+                  <svg class="ai-queue-toggle-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+              </div>
+              <div id="aiQueueList" class="ai-queue-list"></div>
+            </div>
+
+            <!-- 快捷实用场景任务栏 -->
+            <div class="ai-quick-bar">
+              <button type="button" class="ai-quick-chip" data-ai-quick="health" data-i18n="ai.quickHealth">全站健康巡检</button>
+              <button type="button" class="ai-quick-chip" data-ai-quick="current" data-i18n="ai.quickCurrent">诊断当前公式</button>
+              <button type="button" class="ai-quick-chip" data-ai-quick="deps" data-i18n="ai.quickDepsPerf">查依赖与慢计算</button>
+              <button type="button" class="ai-quick-chip" data-ai-quick="create" data-i18n="ai.quickCreate">按需求生成公式</button>
+              <button type="button" class="ai-quick-chip" data-ai-quick="audit" data-i18n="ai.quickAudit">复核近期变更</button>
+            </div>
+
+            <!-- 紧凑输入栏 -->
+            <div class="ai-composer">
+              <textarea id="aiPromptInput" class="ai-prompt-input" rows="1" data-i18n-placeholder="ai.inputPlaceholder" placeholder="输入需求或问题（Enter 发送，Shift+Enter 换行）..."></textarea>
+              <div class="ai-composer-ops">
+                <button type="button" id="btnAiEnqueue" class="btn btn-compact btn-icon-only" data-i18n-title="ai.enqueueBtn" aria-label="Add to Queue">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="4" y1="6" x2="14" y2="6"/><line x1="4" y1="12" x2="12" y2="12"/><line x1="4" y1="18" x2="10" y2="18"/><line x1="18" y1="11" x2="18" y2="19"/><line x1="14" y1="15" x2="22" y2="15"/></svg>
+                </button>
+                <button type="button" id="btnAiStop" class="btn btn-compact btn-icon-only btn-danger-ghost hidden" data-i18n-title="ai.stop" aria-label="Stop">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>
+                </button>
+                <button type="button" id="btnAiSend" class="btn btn-compact btn-icon-only btn-primary" data-i18n-title="ai.send" aria-label="Send">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+      </div>
+
+      <!-- 8 方向自由拖拽缩放热区（置于外层 overflow:visible 最顶层，彻底避免大圆角截断） -->
+      <div class="ai-resize-handle ai-rh-n" data-ai-resize="n"></div>
+      <div class="ai-resize-handle ai-rh-s" data-ai-resize="s"></div>
+      <div class="ai-resize-handle ai-rh-e" data-ai-resize="e"></div>
+      <div class="ai-resize-handle ai-rh-w" data-ai-resize="w"></div>
+      <div class="ai-resize-handle ai-rh-ne" data-ai-resize="ne"></div>
+      <div class="ai-resize-handle ai-rh-nw" data-ai-resize="nw"></div>
+      <div class="ai-resize-handle ai-rh-se" data-ai-resize="se"></div>
+      <div class="ai-resize-handle ai-rh-sw" data-ai-resize="sw"></div>
     </div>
+  </div>
+
+  <!-- AI 历史指令栏右键菜单 -->
+  <div id="aiSbContextMenu" class="ai-ctx-menu hidden" role="menu">
+    <button type="button" id="aiCtxReuse" class="ai-ctx-item hidden" role="menuitem">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      <span data-i18n="ai.sidebarReuse">填入编辑重发</span>
+    </button>
+    <button type="button" id="aiCtxDeleteOne" class="ai-ctx-item is-danger hidden" role="menuitem">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+      <span data-i18n="ai.sidebarDeleteItem">删除该条历史指令</span>
+    </button>
+    <button type="button" id="aiCtxDeleteFiltered" class="ai-ctx-item is-danger hidden" role="menuitem">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+      <span id="aiCtxDeleteFilteredLabel">删除当前筛选</span>
+    </button>
+    <div class="ai-ctx-sep"></div>
+    <button type="button" id="aiCtxClearAll" class="ai-ctx-item is-danger" role="menuitem">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="9" y1="3" x2="15" y2="3"/></svg>
+      <span data-i18n="ai.sidebarClearAll">清空全部历史指令</span>
+    </button>
   </div>
 
   <!-- 全局复用：限高可分级折叠浮层选择器（用于多级 SQLite 目录、表、行、字段等） -->
@@ -1428,7 +1650,9 @@
       </select>
     </div>
     <div class="filter-pop-foot">
-      <button type="button" id="btnResetDefFilter" class="mini-btn" data-i18n="filter.reset">重置筛选</button>
+      <button type="button" id="btnResetDefFilter" class="mini-btn" data-i18n-title="filter.reset" aria-label="Reset Filter">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+      </button>
     </div>
   </div>
 
@@ -1454,7 +1678,9 @@
       </select>
     </div>
     <div class="filter-pop-foot">
-      <button type="button" id="btnResetMonFilter" class="mini-btn" data-i18n="filter.reset">重置筛选</button>
+      <button type="button" id="btnResetMonFilter" class="mini-btn" data-i18n-title="filter.reset" aria-label="Reset Filter">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+      </button>
     </div>
   </div>
 
@@ -1491,7 +1717,10 @@
   <!-- 非阻塞轻量 Toast 提示容器 -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=20261204-01"></script>
-  <script src="/static/app.js?v=20261204-01"></script>
+  <!-- 全局轻量即时 Tooltip 浮泡（比原生 title 响应更快，自动防贴边裁切） -->
+  <div id="uiTooltip" class="ui-tooltip hidden" role="tooltip" aria-hidden="true"></div>
+
+  <script src="/static/i18n.js?v=20261204-04"></script>
+  <script src="/static/app.js?v=20261204-04"></script>
 </body>
 </html>

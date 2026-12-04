@@ -4,15 +4,15 @@
 
 ## 核心特性
 
-- **公式定义与运维库 (`formula.db`)**：默认持久化于 `D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db`（自动开启 WAL 模式并同步维护 `rtdb_schema_*` 中文表/列元数据），内置 10 张核心表：`sys_formula_type`、`sys_formula_define`、`sys_formula_operand`、`formula_runtime_state`、`formula_calc_history`、`formula_version_history`、`sys_auth_user`、`sys_formula_settings`、`sys_formula_template`、`sys_audit_log`。
+- **公式定义与运维库 (`formula.db`)**：默认持久化于 `D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db`（自动开启 WAL 模式并同步维护 `rtdb_schema_*` 中文表/列元数据），内置 12 张核心表：`sys_formula_type`、`sys_formula_define`、`sys_formula_operand`、`formula_runtime_state`、`formula_calc_history`、`formula_version_history`、`sys_auth_user`、`sys_formula_settings`、`sys_formula_template`、`sys_audit_log`、`sys_ai_session`、`sys_ai_message`。
 - **多级目录 SQLite 向量绑定**：递归扫描工作根目录下的所有 `*.db / *.sqlite / *.sqlite3`，支持单主键、复合主键、`rowid`、整表全部行 `[*]` 及空向量 `[]`，前端支持单元格原地分级下拉与三栏可视化数据拾取器。
 - **原生 Python 向量引擎**：直接编写单行或多行完整 Python 代码（支持 `if/elif/else`、`for`、`def`、`math`、`numpy` 等），所有绑定变量统一以 `list[float]` 传递并区分 `read` / `write` / `readwrite` 角色；支持静态语法校核、只读试算与 What-If 模拟；写回自动变化检测（无变化记 `NOOP`）并联动更新 `<col>_qual`（`16384`）与 `<col>_time`。
 - **版本快照、依赖诊断与慢计算排行**：每次保存自动生成版本快照，支持红绿逐行 Diff 对比与一键回滚；自动绘制全站读写依赖拓扑图并诊断写冲突、优先级倒挂与循环依赖；统计每条公式的均值、P95、最大耗时与慢占比并支持自定义告警阈值。
 - **事件触发驱动与消息总线直连**：除周期调度外，支持 HTTP 事件 API（`POST /api/events/trigger`）、SQLite 文件/测点变位后台监听以及 **MQTT / Redis PubSub / Kafka** 消息总线直连消费（附离线 JSON 模拟注入联调），命中后自动级联计算下游依赖公式。
 - **常用公式模板库**：内置 8 套高频电力/工业场景模板（视在功率与功率因数、母线电压标幺值、一阶低通滤波、周期电量累加、机组效率与损耗、越限告警、全站汇总、双表偏差率），支持一键套用新建、填入草稿及将现有公式存为自定义模板。
 - **角色权限与完整操作审计导出**：支持 `viewer`（只读值班锁）与 `engineer`（工程师登录/改密）两级前后端权限隔离；自动记录全部关键变更与登录审计日志，支持按时间/动作/操作人筛选并导出 Excel 友好 CSV（UTF-8 BOM）与 JSON 报表。
-- **AI 公式助手弹窗（DeepSeek + Agent Harness）**：顶栏星芒图标或快捷键 `Ctrl+K` 随时唤起，支持 `deepseek-chat` / `deepseek-reasoner` 流式推理、自动捕获当前页面与选中公式上下文、内置 28 个工具自主 ReAct 调度、写/高危/控机操作人工审批卡片、一键填入公式编辑器以及多会话持久化与操作审计。
-- **多主题、三语与 A4 说明书**：零外部 CDN 依赖，内置 16 套明暗主题与简体中文 (`zh-CN`) / English (`en-US`) / Русский (`ru-RU`) 实时切换；内置 `/manual` 在线阅读与单文件离线 HTML / ISO A4 印刷版 PDF（12 章 · 43 幅实机截图）一键下载。
+- **AI 公式助手控制台（DeepSeek + Agent Harness · ≥50 人并发）**：顶栏星芒图标或快捷键 `Ctrl+K` 随时唤起，支持 8 向自由拖拽缩放与标题栏移动、100% 跟随主画面 16 套明暗主题（含 HTML 结果沙箱 `iframe` 同步变色）；内置左侧可筛选/删除的历史指令栏、单行「日志 / 结果 / 分屏」视图与独立结果页工具栏、「等候序列」指令排队/重排/「↳ 插入当前（Steer）」实时注入与撤回/删除；后端按 `X-AI-Client-Id` 严格隔离独立终端空间（128 并发上限、160 连接池、64 线程工具池与 SQLite WAL 写锁保护，实测 60 人并发零冲突）。
+- **全站图标化、多主题、三语与 A4 说明书**：全站操作按钮统一纯 SVG 图标 + 110ms 全局即时 Tooltip 浮泡，零外部 CDN 依赖；内置 16 套明暗主题与简体中文 (`zh-CN`) / English (`en-US`) / Русский (`ru-RU`) 实时切换；内置 `/manual` 在线阅读与单文件离线 HTML / ISO A4 印刷版 PDF（12 章 · 43 幅实机截图）一键下载。
 
 ## 安装依赖（推荐 Python 3.11）
 

@@ -1092,7 +1092,7 @@
             <li><a href="#sec-schema-api">10.1 formula.db 十二张核心表</a></li>
             <li><a href="#sec-rest-api">10.2 REST API 清单</a></li>
             <li><a href="#sec-mcp-api">10.3 MCP 服务（mcp_server.py）</a></li>
-            <li><a href="#sec-tests">10.4 自动化测试套件（27 项）</a></li>
+            <li><a href="#sec-tests">10.4 自动化测试套件（29 项）</a></li>
           </ul>
         </li>
         <li><a href="#sec-faq">11. 常见问题排查</a></li>
@@ -1237,7 +1237,7 @@
             <a class="print-toc-main" href="#sec-schema-api"><span class="print-toc-num">第 10 章</span>数据表结构、接口与测试</a>
             <ul class="print-toc-subs">
               <li><a href="#sec-schema-api">10.1 十二张核心表 · 10.2 REST API 清单</a></li>
-              <li><a href="#sec-mcp-api">10.3 MCP 服务封装 · 10.4 自动化单测（27 项）</a></li>
+              <li><a href="#sec-mcp-api">10.3 MCP 服务封装 · 10.4 自动化单测（29 项）</a></li>
             </ul>
           </div>
 
@@ -1479,8 +1479,8 @@ python -m formula `
       <section class="doc-section" id="sec-shell">
         <h2><span class="sec-num">4</span>界面布局、侧边栏与外观</h2>
 
-        <h3 id="sec-topbar">4.1 顶栏按钮说明</h3>
-        <p>所有页面共用同一条 <code>56px</code> 高的顶栏，常用全局开关都在右上角，不用切页面到处找：</p>
+        <h3 id="sec-topbar">4.1 顶栏按钮与全局纯图标提示</h3>
+        <p>所有页面共用同一条 <code>56px</code> 高的顶栏，全站顶栏、工具栏与弹窗操作按钮均采用<strong>纯 SVG 图标 + 110ms 全局即时 Tooltip 浮泡</strong>（悬停自动展示中/英/俄说明并智能避让视口边界，最大限度释放数据与图形面积）：</p>
         <div class="table-scroll">
           <table class="doc-table">
             <thead>
@@ -1557,20 +1557,22 @@ python -m formula `
           <figcaption><span class="fig-tag">图 18</span>操作审计日志弹窗：支持按起止时间、动作、操作人筛选历史变更并一键导出 CSV / JSON 报表。</figcaption>
         </figure>
 
-        <h3 id="sec-ai-assistant">4.6 AI 公式助手弹窗（DeepSeek + Agent Harness）</h3>
+        <h3 id="sec-ai-assistant">4.6 AI 公式助手控制台（DeepSeek + Agent Harness · 多人并发）</h3>
         <p>
-          点击顶栏右上角的<strong>星芒图标</strong>（或在任意页面按快捷键 <span class="kbd">Ctrl</span> + <span class="kbd">K</span>）即可唤起内置的<strong>AI 公式助手</strong>弹窗。它基于 <strong>DeepSeek</strong>（支持实时切换 <code>deepseek-chat</code> 与 <code>deepseek-reasoner</code>，并兼容自定义 OpenAI 格式 <code>Base URL</code>）与自研的 <strong>Agent Harness</strong> 安全执行框架，不是只会泛泛聊天的对话窗，而是能直接查库、排错、写草稿并受控动手的工程助手：
+          点击顶栏右上角的<strong>星芒图标</strong>（或在任意页面按快捷键 <span class="kbd">Ctrl</span> + <span class="kbd">K</span>）即可唤起升级版<strong>AI 公式助手控制台</strong>。它基于 <strong>DeepSeek</strong>（支持实时切换 <code>deepseek-chat</code> 与 <code>deepseek-reasoner</code>，并兼容自定义 OpenAI 格式 <code>Base URL</code>）与自研 <strong>Agent Harness</strong> 安全执行框架，支持<strong>不少于 50 人同时独立使用不冲突</strong>，既是查库排错、编写草稿并受控动手的工程助手，也具备完整的专业多窗控制台交互：
         </p>
         <ul>
-          <li><strong>配置与连通验证</strong>：点弹窗右上角「设置」填入 DeepSeek API Key（或配置环境变量 <code>DEEPSEEK_API_KEY</code>，界面仅回显掩码不泄明文）、选择 Harness 审批护栏级别并点「测试连通」即可投入使用；支持多会话持久化切换与删除。</li>
-          <li><strong>自动上下文感知与 5 个快捷任务</strong>：提问时自动带上当前视图、选中的公式、编辑器草稿和全站异常统计；上方提供「全站健康巡检」「诊断当前公式」「查依赖与慢计算」「按需求生成公式」「复核近期变更」5 个一键工程任务芯片。</li>
-          <li><strong>28 个工具 + 分级审批护栏</strong>：只读工具（查库/查表/校核/只读试算/依赖与慢计算诊断）自动执行并展示可折叠追踪条；遇到写库、建/改/删公式、回滚或启停调度/总线等操作时，Harness 会暂停并弹出<strong>「Harness 安全审批卡片」</strong>，由工程师确认「批准执行」或「拒绝」后流式续跑，并自动写入 <code>sys_audit_log</code>（<code>actor="ai_assistant:&lt;user&gt;"</code>）。若当前处于只读值班锁（<code>viewer</code>），所有写/控机工具均会被硬拦截。</li>
-          <li><strong>一键联动工作台</strong>：AI 给出的 Python 公式代码和草稿提案卡片都带<strong>「填入编辑器」</strong>按钮，点一下直接载入公式定义编辑器先核对再保存；批准执行的增删改与写回完成后，主界面公式表、监视表和大屏会自动同步刷新。</li>
+          <li><strong>窗口自由调节与风格跟随</strong>：支持拖动标题栏移动、8 方向边缘/四角自由拖拽缩放（尺寸自动记忆）及一键/双击最大化与还原；所有视觉变量与主画面 16 套明暗主题实时联动（含结果页内嵌 HTML 沙箱 <code>iframe</code> 自动同步变色），按钮采用纯图标 + 即时 Tooltip。</li>
+          <li><strong>左侧历史指令栏（浏览/筛选/删除）</strong>：支持嵌入或悬浮切换、拖拽调宽、关键词高亮搜索与时间/状态双筛选；悬停或右键菜单可一键「填入编辑重发」「删除单条历史」「删除当前筛选」或「清空全部历史」（高危操作均带二次确认弹窗）。</li>
+          <li><strong>独立结果页与宽屏分屏</strong>：顶部单行切换「日志 / 结果 / 分屏」（快捷键 <span class="kbd">Alt</span>+<span class="kbd">1</span>/<span class="kbd">2</span>/<span class="kbd">S</span>、<span class="kbd">Alt</span>+<span class="kbd">←</span>/<span class="kbd">→</span>），独立结果页自带上下翻阅、HTML 网页/原文切换、复制、打印/PDF、全屏、新窗口打开与一键下载工具栏。</li>
+          <li><strong>指令排队、插入与删除</strong>：任务执行期间继续发送自动排入「等候序列」托盘，空闲时也可点输入区「加入队列」图标（或 <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span>）预先编排多条指令；队列支持上移/下移/拖拽重排、显式<strong>「↳ 插入当前」</strong>（运行中实时 <code>steer</code> 注入当前推理步骤续跑，空闲时立即执行）、撤回至输入框编辑、单条删除、一键按序执行与清空，输入框支持 <span class="kbd">↑</span>/<span class="kbd">↓</span> 翻阅历史指令。</li>
+          <li><strong>28 个工具 + 分级审批护栏 + 工作台联动</strong>：提问自动附带当前视图、选中公式与全站异常统计，并提供 5 个一键工程任务芯片；只读工具自动执行并展示可折叠追踪条，写库/建改删/回滚/控机操作自动暂停并弹出<strong>「Harness 安全审批卡片」</strong>（批准后流式续跑并写入 <code>sys_audit_log</code>，只读值班锁 <code>viewer</code> 硬拦截全部写工具）；代码与草稿提案支持一键「填入编辑器」。</li>
+          <li><strong>≥50 人独立并发架构</strong>：每个浏览器终端自动分配独立命名空间（顶栏显示 <code>cli_xxxxxxxxxx</code> 胶囊，随请求头 <code>X-AI-Client-Id</code> 隔离会话、历史、审批、删除与实时插入，支持一键切换新空间）；后端配备 <code>128</code> 并发运行上限、<code>160</code> 连接复用的异步 HTTP 连接池、<code>64</code> 线程独立工具池、2 秒 KPI 短缓存及 SQLite WAL + 短事务写锁，实测 60 名并发用户同时提问与实时插入零锁表、零串扰。</li>
         </ul>
 
         <figure class="doc-figure">
-          <img src="/static/manual_assets/20_ai_assistant_modal.png" alt="DeepSeek + Agent Harness AI 公式助手弹窗" />
-          <figcaption><span class="fig-tag">图 20</span>AI 公式助手弹窗：完整呈现多步只读工具调用追踪、一键填入编辑器草稿卡、Harness 写操作安全审批卡片以及 DeepSeek R1 可折叠推理链。</figcaption>
+          <img src="/static/manual_assets/20_ai_assistant_modal.png" alt="DeepSeek + Agent Harness AI 公式助手控制台" />
+          <figcaption><span class="fig-tag">图 20</span>升级版 AI 公式助手控制台：8 向可调窗口与主画面暗色主题无缝融合，左侧可筛选/删除历史指令栏、中间日志与右侧独立结果页宽屏分屏、底部等候序列托盘（排序/↳ 插入当前/撤回/删除）以及顶栏独立终端空间胶囊。</figcaption>
         </figure>
       </section>
 
@@ -2306,12 +2308,12 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
               <tr>
                 <td><code>sys_ai_session</code></td>
                 <td><code>session_id</code></td>
-                <td>AI 助手会话表：记录会话标题、所选 DeepSeek 模型及创建/更新时间，支持历史多会话切换与管理。</td>
+                <td>AI 助手会话表：按 <code>owner_id</code>（<code>X-AI-Client-Id</code>）隔离多用户终端会话，记录标题、所选 DeepSeek 模型及创建/更新时间。</td>
               </tr>
               <tr>
                 <td><code>sys_ai_message</code></td>
                 <td><code>msg_id</code></td>
-                <td>AI 助手消息流水表：持久化保存用户提问、助手正文、DeepSeek R1 推理链、工具调用记录与执行结果元数据。</td>
+                <td>AI 助手消息流水表：按 <code>turn_id</code> 聚合每轮主指令、运行中 <code>↳</code> 补充插入指令、助手正文、DeepSeek R1 推理链与工具调用结果元数据，支持按轮次定点删除。</td>
               </tr>
             </tbody>
           </table>
@@ -2338,7 +2340,7 @@ print(vals)  # {'s': [5.0], 'p': [3.0], 'q': [4.0]}</code></pre>
               <tr><td>浏览数据库</td><td><code>GET /api/workspace/tree|databases|tables|table-schema|table-rows</code></td><td>扫描目录树、看表清单和分页读表数据。</td></tr>
               <tr><td>软件说明书</td><td><code>GET /manual</code> · <code>GET /api/manual/download?format=html|pdf</code></td><td>在线阅读本说明书；下载单文件离线 HTML 或 A4 PDF。</td></tr>
               <tr><td>MCP 服务</td><td><code>POST /mcp</code> · <code>POST /api/mcp</code>（Streamable HTTP）</td><td>标准 MCP 协议入口（<code>initialize</code> / <code>tools/list</code> / <code>tools/call</code> / <code>resources/list</code> / <code>resources/read</code>）。</td></tr>
-              <tr><td>AI 公式助手</td><td><code>GET/PUT /api/ai/config</code> · <code>POST /api/ai/test</code> · <code>GET/POST/DELETE /api/ai/sessions</code> · <code>POST /api/ai/chat/stream</code> · <code>POST /api/ai/approvals/{id}/resolve</code></td><td>DeepSeek 配置与连通测试、多会话管理、Agent Harness 流式 SSE 对话及高危写/控机动作人工审批续跑。</td></tr>
+              <tr><td>AI 公式助手</td><td><code>GET/PUT /api/ai/config</code> · <code>POST /api/ai/test</code> · <code>GET /api/ai/runtime</code> · <code>GET/POST/DELETE /api/ai/sessions</code> · <code>GET/DELETE /api/ai/turns</code> · <code>POST /api/ai/turns/delete</code> · <code>POST /api/ai/chat/stream</code> · <code>POST /api/ai/runs/{id}/steer</code> · <code>POST /api/ai/approvals/{id}/resolve</code></td><td>支持 <code>X-AI-Client-Id</code> 50+ 人隔离并发：配置与连通测试、运行态配额、多会话与历史轮次浏览/批量删除、SSE 流式推理、运行中实时插入指令（Steer）及高危审批续跑。</td></tr>
             </tbody>
           </table>
         </div>
@@ -2380,9 +2382,9 @@ curl -X POST http://127.0.0.1:8879/mcp ^
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" ^
   -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"</code></pre>
 
-        <h3 id="sec-tests">10.4 自动化测试与回归验证（<code>tests/</code> · 27 项）</h3>
+        <h3 id="sec-tests">10.4 自动化测试与回归验证（<code>tests/</code> · 29 项）</h3>
         <p>
-          仓库在 <code>tests/</code> 目录下维护了 5 个自动化测试文件（共 <strong>27 项</strong>单元与端到端集成测试），全部在临时隔离目录中运行，绝不触碰生产库。每次改动代码或发布前跑一遍 <code>pytest</code>，就能把引擎、前端样式词条、说明书导出、MCP 协议和 AI Harness 一次回归到位：
+          仓库在 <code>tests/</code> 目录下维护了 5 个自动化测试文件（共 <strong>29 项</strong>单元与端到端集成测试），全部在临时隔离目录中运行，绝不触碰生产库。每次改动代码或发布前跑一遍 <code>pytest</code>，就能把引擎、前端样式词条、说明书导出、MCP 协议和 60 人并发 AI Harness 一次回归到位：
         </p>
         <div class="table-scroll">
           <table class="doc-table">
@@ -2410,13 +2412,13 @@ curl -X POST http://127.0.0.1:8879/mcp ^
               </tr>
               <tr>
                 <td><code>tests/test_ai_harness.py</code></td>
-                <td>4 项</td>
-                <td>DeepSeek API Key 掩码脱敏与多会话 CRUD、多步自主 ReAct 只读工具调用与一键草稿提案、默认审批护栏暂停→工程师批准/拒绝续跑→联动刷新与 <code>ai_assistant</code> 审计落库、只读值班锁（<code>viewer</code>）硬拦截所有写/控机操作。</td>
+                <td>6 项</td>
+                <td>DeepSeek API Key 掩码脱敏与多会话 CRUD、多步自主 ReAct 只读工具调用与一键草稿提案、默认审批护栏暂停→工程师批准/拒绝续跑→联动刷新与 <code>ai_assistant</code> 审计落库、只读值班锁（<code>viewer</code>）硬拦截、历史指令轮次聚合/删除与运行中 <code>steer</code> 实时插入、<strong>60 名并发用户独立隔离与 20 路并发插入压测</strong>（验证峰值 <code>active_runs=60</code>、跨用户 403 拦截与 0 SQLite 锁报错）。</td>
               </tr>
             </tbody>
           </table>
         </div>
-<pre><code># 运行全量 27 项自动化测试
+<pre><code># 运行全量 29 项自动化测试
 py -3.11 -m pytest -v
 
 # 仅运行 AI 助手或 MCP 服务专项测试

@@ -211,12 +211,23 @@ class AISessionCreateRequest(BaseModel):
 class AIChatRequest(BaseModel):
     message: str
     session_id: str | None = None
+    turn_id: str | None = None
     model: str | None = None
     ui_context: dict[str, Any] = Field(default_factory=dict)
 
 
 class AIApprovalResolveRequest(BaseModel):
     approved: bool
+
+
+class AISteerRequest(BaseModel):
+    text: str
+
+
+class AITurnsDeleteRequest(BaseModel):
+    turn_ids: list[str] = Field(default_factory=list)
+    clear_all: bool = False
+    keep_turn_ids: list[str] = Field(default_factory=list)
 
 
 def create_app(
@@ -1397,9 +1408,25 @@ def create_app(
         ev_type = event.get("type", "message")
         return f"event: {ev_type}\ndata: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
 
+    def _get_ai_owner_id(request: Request) -> str:
+        """解析 AI 独立终端隔离命名空间（优先 X-AI-Client-Id，兼容无头旧调用）。"""
+        raw = (request.headers.get("x-ai-client-id") or "").strip()
+        if not raw:
+            return "default"
+        cleaned = "".join(ch for ch in raw if ch.isalnum() or ch in ("_", "-", ".", ":"))[:64]
+        return cleaned or "default"
+
     @app.get("/api/ai/config")
     def api_ai_get_config():
         return ai_harness.get_public_config()
+
+    @app.get("/api/ai/runtime")
+    def api_ai_get_runtime(request: Request):
+        oid = _get_ai_owner_id(request)
+        return {
+            "owner_id": oid,
+            **ai_harness.get_runtime_stats(owner_id=oid),
+        }
 
     @app.put("/api/ai/config")
     def api_ai_update_config(
@@ -1437,45 +1464,101 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/ai/sessions")
-    def api_ai_list_sessions(limit: int = Query(default=40, ge=1, le=200)):
-        return {"items": engine.store.list_ai_sessions(limit=limit)}
+    def api_ai_list_sessions(
+        request: Request,
+        limit: int = Query(default=40, ge=1, le=200),
+    ):
+        oid = _get_ai_owner_id(request)
+        return {"owner_id": oid, "items": engine.store.list_ai_sessions(limit=limit, owner_id=oid)}
 
     @app.post("/api/ai/sessions")
-    def api_ai_create_session(req: AISessionCreateRequest | None = None):
+    def api_ai_create_session(
+        request: Request,
+        req: AISessionCreateRequest | None = None,
+    ):
+        oid = _get_ai_owner_id(request)
         sid = f"ai_{uuid.uuid4().hex[:12]}"
         model = (req.model if req and req.model else ai_harness.get_public_config()["model"])
         title = (req.title if req and req.title else "新会话")
-        return engine.store.create_ai_session(sid, title=title, model=model)
+        return engine.store.create_ai_session(sid, title=title, model=model, owner_id=oid)
 
     @app.get("/api/ai/sessions/{session_id}/messages")
-    def api_ai_list_messages(session_id: str, limit: int = Query(default=200, ge=1, le=500)):
-        sess = engine.store.get_ai_session(session_id)
+    def api_ai_list_messages(
+        session_id: str,
+        request: Request,
+        limit: int = Query(default=200, ge=1, le=500),
+    ):
+        oid = _get_ai_owner_id(request)
+        sess = engine.store.get_ai_session(session_id, owner_id=oid)
         if sess is None:
             raise HTTPException(status_code=404, detail=f"AI 会话不存在: {session_id}")
         return {
             "session": sess,
-            "items": engine.store.list_ai_messages(session_id, limit=limit),
+            "items": engine.store.list_ai_messages(session_id, limit=limit, owner_id=oid),
         }
 
     @app.delete("/api/ai/sessions/{session_id}")
-    def api_ai_delete_session(session_id: str):
-        deleted = engine.store.delete_ai_session(session_id)
+    def api_ai_delete_session(session_id: str, request: Request):
+        oid = _get_ai_owner_id(request)
+        deleted = engine.store.delete_ai_session(session_id, owner_id=oid)
         return {"deleted": deleted, "session_id": session_id}
+
+    @app.get("/api/ai/turns")
+    def api_ai_list_turns(
+        request: Request,
+        session_id: str | None = Query(default=None),
+        limit: int = Query(default=120, ge=1, le=300),
+    ):
+        """按指令轮次列出当前终端的历史指令与结果摘要。"""
+        oid = _get_ai_owner_id(request)
+        return {
+            "owner_id": oid,
+            "items": engine.store.list_ai_turns(owner_id=oid, session_id=session_id, limit=limit),
+        }
+
+    @app.delete("/api/ai/turns/{turn_id}")
+    def api_ai_delete_turn(turn_id: str, request: Request):
+        """删除当前终端的指定单条历史指令。"""
+        oid = _get_ai_owner_id(request)
+        deleted = engine.store.delete_ai_turns([turn_id], owner_id=oid)
+        return {"deleted": deleted, "turn_id": turn_id}
+
+    @app.post("/api/ai/turns/delete")
+    def api_ai_batch_delete_turns(req: AITurnsDeleteRequest, request: Request):
+        """批量删除或清空当前终端的历史指令（严禁跨用户影响其他终端）。"""
+        oid = _get_ai_owner_id(request)
+        if req.clear_all:
+            deleted = engine.store.clear_ai_history(owner_id=oid, keep_turn_ids=req.keep_turn_ids)
+            return {"deleted": deleted, "clear_all": True}
+        deleted = engine.store.delete_ai_turns(req.turn_ids, owner_id=oid)
+        return {"deleted": deleted, "clear_all": False}
+
+    @app.post("/api/ai/runs/{run_id}/steer")
+    def api_ai_steer_run(run_id: str, req: AISteerRequest, request: Request):
+        """向当前终端正在运行的对话流实时插入补充/修正指令。"""
+        oid = _get_ai_owner_id(request)
+        res = ai_harness.steer_run(run_id, req.text, owner_id=oid)
+        if res.get("reason") == "forbidden":
+            raise HTTPException(status_code=403, detail="无权向其他终端正在执行的指令插入内容")
+        return res
 
     @app.post("/api/ai/chat/stream")
     async def api_ai_chat_stream(req: AIChatRequest, request: Request):
-        """流式 SSE 对话入口（结合当前用户角色执行 Harness 只读拦截或人工审批门控）。"""
+        """流式 SSE 对话入口（按 X-AI-Client-Id 独立隔离，结合用户角色执行只读拦截或审批门控）。"""
         sess = _get_session(request)
+        oid = _get_ai_owner_id(request)
 
         async def _gen():
             async for ev in ai_harness.chat_stream(
                 message=req.message,
                 session_id=req.session_id,
+                turn_id=req.turn_id,
                 model_override=req.model,
                 ui_context=req.ui_context,
                 actor=sess.get("username") or "engineer",
                 role=sess.get("role") or "viewer",
                 can_edit=bool(sess.get("can_edit")),
+                owner_id=oid,
             ):
                 yield _sse_pack(ev)
 
@@ -1497,6 +1580,7 @@ def create_app(
     ):
         """工程师批准或拒绝挂起的高危写/控机工具调用，并以 SSE 流式续跑后续推理。"""
         sess = _require_engineer(request) if req.approved else _get_session(request)
+        oid = _get_ai_owner_id(request)
 
         async def _gen():
             async for ev in ai_harness.resolve_approval_stream(
@@ -1505,6 +1589,7 @@ def create_app(
                 actor=sess.get("username") or "engineer",
                 role=sess.get("role") or "viewer",
                 can_edit=bool(sess.get("can_edit")),
+                owner_id=oid,
             ):
                 yield _sse_pack(ev)
 

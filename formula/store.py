@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS sys_audit_log (
 
 CREATE TABLE IF NOT EXISTS sys_ai_session (
     session_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT 'default',
     title TEXT NOT NULL DEFAULT '新会话',
     model TEXT NOT NULL DEFAULT 'deepseek-chat',
     created_at TEXT NOT NULL,
@@ -181,6 +182,7 @@ CREATE TABLE IF NOT EXISTS sys_ai_session (
 CREATE TABLE IF NOT EXISTS sys_ai_message (
     msg_id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL,
     content TEXT NOT NULL DEFAULT '',
     reasoning TEXT NOT NULL DEFAULT '',
@@ -227,6 +229,7 @@ class FormulaStore:
         self.workspace_root = Path(workspace_root).resolve()
         self.history_limit_per_formula = max(20, int(history_limit_per_formula))
         self._rev_lock = threading.Lock()
+        self._ai_write_lock = threading.RLock()
         self._revision: int = 1
         self.initialize()
 
@@ -242,10 +245,10 @@ class FormulaStore:
 
     def _connect(self) -> sqlite3.Connection:
         self.formula_db.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.formula_db), timeout=10.0)
+        conn = sqlite3.connect(str(self.formula_db), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA busy_timeout = 20000")
         conn.execute("PRAGMA synchronous = NORMAL")
         return conn
 
@@ -338,6 +341,22 @@ class FormulaStore:
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
 
+    def _migrate_ai_tables_if_needed(self, conn: sqlite3.Connection) -> None:
+        """无损迁移 AI 会话与消息表，补齐多人隔离 owner_id 与指令轮次 turn_id。"""
+        sess_cols = {c[1] for c in conn.execute("PRAGMA table_info(sys_ai_session)").fetchall()}
+        msg_cols = {c[1] for c in conn.execute("PRAGMA table_info(sys_ai_message)").fetchall()}
+        with conn:
+            if "owner_id" not in sess_cols:
+                conn.execute("ALTER TABLE sys_ai_session ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'default'")
+            if "turn_id" not in msg_cols:
+                conn.execute("ALTER TABLE sys_ai_message ADD COLUMN turn_id TEXT NOT NULL DEFAULT ''")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ai_session_owner ON sys_ai_session(owner_id, updated_at DESC)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_ai_message_turn ON sys_ai_message(turn_id, msg_id ASC)"
+            )
+
     def initialize(self) -> None:
         """初始化表结构、WAL 日志模式、默认分类、旧库迁移与 RTDB 结构登记。"""
         conn = self._connect()
@@ -345,6 +364,7 @@ class FormulaStore:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA_SQL)
             self._migrate_operand_table_if_needed(conn)
+            self._migrate_ai_tables_if_needed(conn)
             now = _now_iso()
             with conn:
                 cnt = conn.execute("SELECT COUNT(*) FROM sys_formula_type").fetchone()[0]
@@ -2391,7 +2411,7 @@ class FormulaStore:
             )
         return buf.getvalue().encode("utf-8-sig")
 
-    # -------------------- AI 助手会话与消息持久化 --------------------
+    # -------------------- AI 助手会话、轮次与消息持久化（支持多人独立隔离） --------------------
 
     def create_ai_session(
         self,
@@ -2399,49 +2419,72 @@ class FormulaStore:
         *,
         title: str = "新会话",
         model: str = "deepseek-chat",
+        owner_id: str = "default",
     ) -> dict[str, Any]:
         now = _now_iso()
-        conn = self._connect()
-        try:
-            with conn:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO sys_ai_session(session_id, title, model, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (session_id, (title or "新会话")[:80], model or "deepseek-chat", now, now),
-                )
-            row = conn.execute(
-                "SELECT * FROM sys_ai_session WHERE session_id = ?", (session_id,)
-            ).fetchone()
-            assert row is not None
-            return dict(row)
-        finally:
-            conn.close()
+        oid = (owner_id or "default").strip()[:96] or "default"
+        with self._ai_write_lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO sys_ai_session(session_id, owner_id, title, model, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (session_id, oid, (title or "新会话")[:80], model or "deepseek-chat", now, now),
+                    )
+                row = conn.execute(
+                    "SELECT * FROM sys_ai_session WHERE session_id = ?", (session_id,)
+                ).fetchone()
+                assert row is not None
+                return dict(row)
+            finally:
+                conn.close()
 
-    def list_ai_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_ai_sessions(self, limit: int = 50, *, owner_id: str | None = None) -> list[dict[str, Any]]:
         conn = self._connect()
         try:
-            rows = conn.execute(
-                """
-                SELECT s.*,
-                       (SELECT COUNT(*) FROM sys_ai_message m WHERE m.session_id = s.session_id) AS msg_count
-                FROM sys_ai_session s
-                ORDER BY s.updated_at DESC
-                LIMIT ?
-                """,
-                (min(max(1, int(limit)), 200),),
-            ).fetchall()
+            lim = min(max(1, int(limit)), 200)
+            if owner_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT s.*,
+                           (SELECT COUNT(*) FROM sys_ai_message m WHERE m.session_id = s.session_id) AS msg_count
+                    FROM sys_ai_session s
+                    WHERE s.owner_id = ?
+                    ORDER BY s.updated_at DESC
+                    LIMIT ?
+                    """,
+                    (owner_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT s.*,
+                           (SELECT COUNT(*) FROM sys_ai_message m WHERE m.session_id = s.session_id) AS msg_count
+                    FROM sys_ai_session s
+                    ORDER BY s.updated_at DESC
+                    LIMIT ?
+                    """,
+                    (lim,),
+                ).fetchall()
             return [dict(r) for r in rows]
         finally:
             conn.close()
 
-    def get_ai_session(self, session_id: str) -> dict[str, Any] | None:
+    def get_ai_session(self, session_id: str, *, owner_id: str | None = None) -> dict[str, Any] | None:
         conn = self._connect()
         try:
-            row = conn.execute(
-                "SELECT * FROM sys_ai_session WHERE session_id = ?", (session_id,)
-            ).fetchone()
+            if owner_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM sys_ai_session WHERE session_id = ? AND owner_id = ?",
+                    (session_id, owner_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM sys_ai_session WHERE session_id = ?", (session_id,)
+                ).fetchone()
             return dict(row) if row is not None else None
         finally:
             conn.close()
@@ -2452,44 +2495,58 @@ class FormulaStore:
         *,
         title: str | None = None,
         model: str | None = None,
+        owner_id: str | None = None,
     ) -> None:
         now = _now_iso()
-        conn = self._connect()
-        try:
-            with conn:
-                if title is not None and model is not None:
-                    conn.execute(
-                        "UPDATE sys_ai_session SET title = ?, model = ?, updated_at = ? WHERE session_id = ?",
-                        (title[:80], model, now, session_id),
-                    )
-                elif title is not None:
-                    conn.execute(
-                        "UPDATE sys_ai_session SET title = ?, updated_at = ? WHERE session_id = ?",
-                        (title[:80], now, session_id),
-                    )
-                elif model is not None:
-                    conn.execute(
-                        "UPDATE sys_ai_session SET model = ?, updated_at = ? WHERE session_id = ?",
-                        (model, now, session_id),
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE sys_ai_session SET updated_at = ? WHERE session_id = ?",
-                        (now, session_id),
-                    )
-        finally:
-            conn.close()
+        with self._ai_write_lock:
+            conn = self._connect()
+            try:
+                where = "WHERE session_id = ?"
+                extra: tuple[Any, ...] = (session_id,)
+                if owner_id is not None:
+                    where = "WHERE session_id = ? AND owner_id = ?"
+                    extra = (session_id, owner_id)
+                with conn:
+                    if title is not None and model is not None:
+                        conn.execute(
+                            f"UPDATE sys_ai_session SET title = ?, model = ?, updated_at = ? {where}",
+                            (title[:80], model, now, *extra),
+                        )
+                    elif title is not None:
+                        conn.execute(
+                            f"UPDATE sys_ai_session SET title = ?, updated_at = ? {where}",
+                            (title[:80], now, *extra),
+                        )
+                    elif model is not None:
+                        conn.execute(
+                            f"UPDATE sys_ai_session SET model = ?, updated_at = ? {where}",
+                            (model, now, *extra),
+                        )
+                    else:
+                        conn.execute(
+                            f"UPDATE sys_ai_session SET updated_at = ? {where}",
+                            (now, *extra),
+                        )
+            finally:
+                conn.close()
 
-    def delete_ai_session(self, session_id: str) -> bool:
-        conn = self._connect()
-        try:
-            with conn:
-                cur = conn.execute(
-                    "DELETE FROM sys_ai_session WHERE session_id = ?", (session_id,)
-                )
-                return cur.rowcount > 0
-        finally:
-            conn.close()
+    def delete_ai_session(self, session_id: str, *, owner_id: str | None = None) -> bool:
+        with self._ai_write_lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    if owner_id is not None:
+                        cur = conn.execute(
+                            "DELETE FROM sys_ai_session WHERE session_id = ? AND owner_id = ?",
+                            (session_id, owner_id),
+                        )
+                    else:
+                        cur = conn.execute(
+                            "DELETE FROM sys_ai_session WHERE session_id = ?", (session_id,)
+                        )
+                    return cur.rowcount > 0
+            finally:
+                conn.close()
 
     def append_ai_message(
         self,
@@ -2502,53 +2559,70 @@ class FormulaStore:
         tool_call_id: str = "",
         tool_name: str = "",
         meta: dict[str, Any] | None = None,
+        turn_id: str = "",
     ) -> dict[str, Any]:
         now = _now_iso()
-        conn = self._connect()
-        try:
-            with conn:
-                cur = conn.execute(
-                    """
-                    INSERT INTO sys_ai_message(
-                        session_id, role, content, reasoning, tool_calls_json,
-                        tool_call_id, tool_name, meta_json, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        session_id,
-                        role,
-                        content or "",
-                        reasoning or "",
-                        json.dumps(tool_calls or [], ensure_ascii=False),
-                        tool_call_id or "",
-                        tool_name or "",
-                        json.dumps(meta or {}, ensure_ascii=False),
-                        now,
-                    ),
-                )
-                conn.execute(
-                    "UPDATE sys_ai_session SET updated_at = ? WHERE session_id = ?",
-                    (now, session_id),
-                )
-                mid = int(cur.lastrowid)
-            return {
-                "msg_id": mid,
-                "session_id": session_id,
-                "role": role,
-                "content": content or "",
-                "reasoning": reasoning or "",
-                "tool_calls": tool_calls or [],
-                "tool_call_id": tool_call_id or "",
-                "tool_name": tool_name or "",
-                "meta": meta or {},
-                "created_at": now,
-            }
-        finally:
-            conn.close()
+        with self._ai_write_lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO sys_ai_message(
+                            session_id, turn_id, role, content, reasoning, tool_calls_json,
+                            tool_call_id, tool_name, meta_json, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            session_id,
+                            (turn_id or "")[:64],
+                            role,
+                            content or "",
+                            reasoning or "",
+                            json.dumps(tool_calls or [], ensure_ascii=False),
+                            tool_call_id or "",
+                            tool_name or "",
+                            json.dumps(meta or {}, ensure_ascii=False),
+                            now,
+                        ),
+                    )
+                    conn.execute(
+                        "UPDATE sys_ai_session SET updated_at = ? WHERE session_id = ?",
+                        (now, session_id),
+                    )
+                    mid = int(cur.lastrowid)
+                return {
+                    "msg_id": mid,
+                    "session_id": session_id,
+                    "turn_id": (turn_id or "")[:64],
+                    "role": role,
+                    "content": content or "",
+                    "reasoning": reasoning or "",
+                    "tool_calls": tool_calls or [],
+                    "tool_call_id": tool_call_id or "",
+                    "tool_name": tool_name or "",
+                    "meta": meta or {},
+                    "created_at": now,
+                }
+            finally:
+                conn.close()
 
-    def list_ai_messages(self, session_id: str, limit: int = 200) -> list[dict[str, Any]]:
+    def list_ai_messages(
+        self,
+        session_id: str,
+        limit: int = 200,
+        *,
+        owner_id: str | None = None,
+    ) -> list[dict[str, Any]]:
         conn = self._connect()
         try:
+            if owner_id is not None:
+                owns = conn.execute(
+                    "SELECT 1 FROM sys_ai_session WHERE session_id = ? AND owner_id = ?",
+                    (session_id, owner_id),
+                ).fetchone()
+                if owns is None:
+                    return []
             rows = conn.execute(
                 """
                 SELECT * FROM sys_ai_message
@@ -2564,6 +2638,7 @@ class FormulaStore:
                     {
                         "msg_id": r["msg_id"],
                         "session_id": r["session_id"],
+                        "turn_id": r["turn_id"] or "",
                         "role": r["role"],
                         "content": r["content"],
                         "reasoning": r["reasoning"],
@@ -2577,3 +2652,239 @@ class FormulaStore:
             return out
         finally:
             conn.close()
+
+    def _aggregate_turns_from_rows(self, rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+        """将原始消息行聚合为结构化指令轮次列表（兼容无 turn_id 的旧消息）。"""
+        turns_order: list[str] = []
+        turns_map: dict[str, dict[str, Any]] = {}
+        legacy_key_by_session: dict[str, str] = {}
+
+        for r in rows:
+            sid = r["session_id"]
+            role = r["role"]
+            meta = json.loads(r["meta_json"] or "{}")
+            is_steer = bool(meta.get("is_steer"))
+            tid = (r["turn_id"] or "").strip()
+
+            if not tid:
+                if role == "user" and not is_steer:
+                    tid = f"legacy_{sid}_{r['msg_id']}"
+                    legacy_key_by_session[sid] = tid
+                else:
+                    tid = legacy_key_by_session.get(sid) or f"legacy_{sid}_{r['msg_id']}"
+
+            if tid not in turns_map:
+                turns_order.append(tid)
+                turns_map[tid] = {
+                    "turn_id": tid,
+                    "session_id": sid,
+                    "owner_id": r["owner_id"],
+                    "model": r["model"],
+                    "prompt": "",
+                    "steers": [],
+                    "reply_parts": [],
+                    "reasoning_parts": [],
+                    "tools": [],
+                    "draft_proposal": None,
+                    "status": "done",
+                    "created_at": r["created_at"],
+                    "updated_at": r["created_at"],
+                    "msg_ids": [],
+                    "_has_assistant": False,
+                }
+
+            t = turns_map[tid]
+            t["msg_ids"].append(int(r["msg_id"]))
+            t["updated_at"] = r["created_at"]
+            if meta.get("model"):
+                t["model"] = str(meta["model"])
+
+            if role == "user":
+                if is_steer:
+                    txt = (r["content"] or "").strip()
+                    if txt:
+                        t["steers"].append(txt)
+                elif not t["prompt"]:
+                    t["prompt"] = (r["content"] or "").strip()
+                else:
+                    txt = (r["content"] or "").strip()
+                    if txt:
+                        t["steers"].append(txt)
+            elif role == "assistant":
+                t["_has_assistant"] = True
+                if (r["content"] or "").strip():
+                    t["reply_parts"].append(r["content"])
+                if (r["reasoning"] or "").strip():
+                    t["reasoning_parts"].append(r["reasoning"])
+                if meta.get("status") in ("error", "cancelled"):
+                    t["status"] = str(meta["status"])
+            elif role == "tool":
+                tool_status = str(meta.get("status") or "ok")
+                t["tools"].append(
+                    {
+                        "name": r["tool_name"] or "tool",
+                        "status": tool_status,
+                        "risk_level": str(meta.get("risk_level") or "read"),
+                        "duration_ms": meta.get("duration_ms"),
+                        "content": r["content"] or "",
+                    }
+                )
+                if r["tool_name"] == "formula_propose_editor_draft":
+                    try:
+                        parsed = json.loads(r["content"] or "{}")
+                        if isinstance(parsed, dict) and parsed.get("formula_string"):
+                            t["draft_proposal"] = parsed
+                    except Exception:
+                        pass
+
+        result: list[dict[str, Any]] = []
+        for tid in turns_order:
+            t = turns_map[tid]
+            reply_text = "\n\n".join(t["reply_parts"]).strip()
+            reasoning_text = "\n".join(t["reasoning_parts"]).strip()
+            status = t["status"]
+            if not t["_has_assistant"] and not reply_text:
+                status = "done" if t["tools"] else "error"
+            result.append(
+                {
+                    "turn_id": t["turn_id"],
+                    "session_id": t["session_id"],
+                    "owner_id": t["owner_id"],
+                    "model": t["model"],
+                    "prompt": t["prompt"] or "—",
+                    "steers": t["steers"],
+                    "reply": reply_text,
+                    "reasoning": reasoning_text,
+                    "tool_count": len(t["tools"]),
+                    "tools": t["tools"],
+                    "draft_proposal": t["draft_proposal"],
+                    "status": status,
+                    "created_at": t["created_at"],
+                    "updated_at": t["updated_at"],
+                    "msg_ids": t["msg_ids"],
+                }
+            )
+        result.sort(key=lambda x: (x["created_at"], x["msg_ids"][0] if x["msg_ids"] else 0), reverse=True)
+        return result
+
+    def list_ai_turns(
+        self,
+        *,
+        owner_id: str = "default",
+        session_id: str | None = None,
+        limit: int = 120,
+    ) -> list[dict[str, Any]]:
+        """按指令轮次列出当前用户的 AI 历史记录（倒序，互不串台）。"""
+        conn = self._connect()
+        try:
+            if session_id:
+                rows = conn.execute(
+                    """
+                    SELECT m.*, s.owner_id, s.model
+                    FROM sys_ai_message m
+                    JOIN sys_ai_session s ON s.session_id = m.session_id
+                    WHERE s.owner_id = ? AND m.session_id = ?
+                    ORDER BY m.msg_id ASC
+                    """,
+                    (owner_id, session_id),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT m.*, s.owner_id, s.model
+                    FROM sys_ai_message m
+                    JOIN sys_ai_session s ON s.session_id = m.session_id
+                    WHERE s.owner_id = ?
+                    ORDER BY m.msg_id ASC
+                    """,
+                    (owner_id,),
+                ).fetchall()
+            turns = self._aggregate_turns_from_rows(rows)
+            return turns[: min(max(1, int(limit)), 300)]
+        finally:
+            conn.close()
+
+    def delete_ai_turns(self, turn_ids: list[str], *, owner_id: str = "default") -> int:
+        """删除当前用户指定的一条或多条历史指令轮次，并自动回收已清空的会话。"""
+        clean_ids = {str(x).strip() for x in (turn_ids or []) if str(x).strip()}
+        if not clean_ids:
+            return 0
+        with self._ai_write_lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT m.*, s.owner_id, s.model
+                    FROM sys_ai_message m
+                    JOIN sys_ai_session s ON s.session_id = m.session_id
+                    WHERE s.owner_id = ?
+                    ORDER BY m.msg_id ASC
+                    """,
+                    (owner_id,),
+                ).fetchall()
+                turns = self._aggregate_turns_from_rows(rows)
+                msg_ids_to_del: list[int] = []
+                touched_sessions: set[str] = set()
+                deleted_turns = 0
+                for t in turns:
+                    if t["turn_id"] in clean_ids:
+                        deleted_turns += 1
+                        msg_ids_to_del.extend(t["msg_ids"])
+                        touched_sessions.add(t["session_id"])
+
+                if not msg_ids_to_del:
+                    return 0
+
+                with conn:
+                    placeholders = ",".join("?" for _ in msg_ids_to_del)
+                    conn.execute(
+                        f"DELETE FROM sys_ai_message WHERE msg_id IN ({placeholders})",
+                        msg_ids_to_del,
+                    )
+                    for sid in touched_sessions:
+                        remain = conn.execute(
+                            "SELECT COUNT(*) FROM sys_ai_message WHERE session_id = ?",
+                            (sid,),
+                        ).fetchone()[0]
+                        if remain == 0:
+                            conn.execute(
+                                "DELETE FROM sys_ai_session WHERE session_id = ? AND owner_id = ?",
+                                (sid, owner_id),
+                            )
+                return deleted_turns
+            finally:
+                conn.close()
+
+    def clear_ai_history(
+        self,
+        *,
+        owner_id: str = "default",
+        keep_turn_ids: list[str] | None = None,
+    ) -> int:
+        """清空当前用户的历史指令（可保留正在运行的轮次），严禁影响其他用户。"""
+        keep_set = {str(x).strip() for x in (keep_turn_ids or []) if str(x).strip()}
+        with self._ai_write_lock:
+            conn = self._connect()
+            try:
+                if not keep_set:
+                    with conn:
+                        cur = conn.execute(
+                            "DELETE FROM sys_ai_session WHERE owner_id = ?",
+                            (owner_id,),
+                        )
+                        return int(cur.rowcount)
+                rows = conn.execute(
+                    """
+                    SELECT m.*, s.owner_id, s.model
+                    FROM sys_ai_message m
+                    JOIN sys_ai_session s ON s.session_id = m.session_id
+                    WHERE s.owner_id = ?
+                    ORDER BY m.msg_id ASC
+                    """,
+                    (owner_id,),
+                ).fetchall()
+                turns = self._aggregate_turns_from_rows(rows)
+                del_ids = [t["turn_id"] for t in turns if t["turn_id"] not in keep_set]
+            finally:
+                conn.close()
+        return self.delete_ai_turns(del_ids, owner_id=owner_id)

@@ -366,3 +366,256 @@ def test_ai_harness_readonly_viewer_blocks_writes(tmp_path: Path):
             assert app.state.engine.get_formula_by_code("RO_BLOCK") is None
 
     asyncio.run(_run())
+
+
+class SlowSteerMockDeepSeek(DeepSeekClient):
+    """支持模拟流式同步屏障、检测运行中插入指令（steer）与 60 路同时活跃并发的替身客户端。"""
+
+    def __init__(self, *, hold_event: asyncio.Event | None = None, delay_sec: float = 0.01) -> None:
+        super().__init__()
+        self.hold_event = hold_event
+        self.delay_sec = delay_sec
+        self.entered_count = 0
+        self.all_entered = asyncio.Event()
+        self.expected_parallel = 0
+
+    async def stream_chat(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        api_key: str,
+        base_url: str,
+        model: str,
+        temperature: float = 0.2,
+        timeout: float = 120.0,
+    ) -> AsyncIterator[dict[str, Any]]:
+        user_msgs = [m["content"] for m in messages if m.get("role") == "user"]
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        first_prompt = user_msgs[0] if user_msgs else ""
+        has_steer = any("补充/修正指令" in m for m in user_msgs)
+
+        if not tool_msgs:
+            self.entered_count += 1
+            if self.expected_parallel > 0 and self.entered_count >= self.expected_parallel:
+                self.all_entered.set()
+            if self.hold_event is not None:
+                await self.hold_event.wait()
+            elif self.delay_sec > 0:
+                await asyncio.sleep(self.delay_sec)
+            yield {
+                "type": "turn_complete",
+                "content": "",
+                "reasoning": "",
+                "tool_calls": [
+                    {
+                        "id": f"call_list_{abs(hash(first_prompt)) % 100000}",
+                        "type": "function",
+                        "function": {"name": "formula_list_databases", "arguments": "{}"},
+                    }
+                ],
+                "usage": {},
+            }
+            return
+
+        if self.delay_sec > 0:
+            await asyncio.sleep(self.delay_sec)
+        steer_tail = f" | STEER_ACK:{user_msgs[-1].splitlines()[-1]}" if has_steer else ""
+        reply = f"REPLY[{first_prompt}]{steer_tail}"
+        yield {"type": "content_delta", "delta": reply}
+        yield {
+            "type": "turn_complete",
+            "content": reply,
+            "reasoning": "",
+            "tool_calls": [],
+            "usage": {},
+        }
+
+
+def test_ai_turns_crud_and_steer_mid_run(tmp_path: Path):
+    """验证历史指令轮次查询、运行中 Steer 实时插入（含跨用户 403 拦截）以及单条/清空删除。"""
+
+    async def _run():
+        hold = asyncio.Event()
+        mock = SlowSteerMockDeepSeek(hold_event=hold, delay_sec=0.0)
+        mock.expected_parallel = 1
+        app = _make_ai_app(tmp_path, mock)
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            headers_a = {"X-AI-Client-Id": "cli_alpha"}
+            headers_b = {"X-AI-Client-Id": "cli_beta"}
+
+            # 并发启动 A 的流式请求，待进入模型首轮后通过 HTTP 接口触发 Steer
+            task_a = asyncio.create_task(
+                client.post("/api/ai/chat/stream", headers=headers_a, json={"message": "任务A-巡检公式"})
+            )
+            await asyncio.wait_for(mock.all_entered.wait(), timeout=5.0)
+
+            with app.state.ai_harness._lock:
+                run_ids = list(app.state.ai_harness._active_runs.keys())
+            assert len(run_ids) == 1
+            rid = run_ids[0]
+
+            # 跨用户 B 试图向 A 插入指令 -> 必须 403 拒绝
+            r_forbid = await client.post(
+                f"/api/ai/runs/{rid}/steer",
+                headers=headers_b,
+                json={"text": "越权注入"},
+            )
+            assert r_forbid.status_code == 403
+
+            # 本人 A 插入修正指令 -> 必须成功注入
+            r_ok = await client.post(
+                f"/api/ai/runs/{rid}/steer",
+                headers=headers_a,
+                json={"text": "顺便重点看慢计算"},
+            )
+            assert r_ok.status_code == 200 and r_ok.json()["injected"] is True
+
+            # 放行屏障，等待完整 SSE 结束
+            hold.set()
+            resp_a = await task_a
+            assert resp_a.status_code == 200
+            captured_events = _parse_sse_events(resp_a.text)
+
+            assert any(e.get("type") == "steer_applied" and "慢计算" in e.get("text", "") for e in captured_events)
+            full_text = "".join(e.get("delta", "") for e in captured_events if e.get("type") == "content_delta")
+            assert "STEER_ACK:顺便重点看慢计算" in full_text
+
+            # 再发第二条指令用于测试单条删除
+            r2 = await client.post("/api/ai/chat/stream", headers=headers_a, json={"message": "任务A-第二条"})
+            assert r2.status_code == 200
+
+            # 查询 A 与 B 的历史指令：严格隔离
+            turns_a = (await client.get("/api/ai/turns", headers=headers_a)).json()["items"]
+            turns_b = (await client.get("/api/ai/turns", headers=headers_b)).json()["items"]
+            assert len(turns_a) == 2
+            assert len(turns_b) == 0
+            t_steer = next(t for t in turns_a if t["prompt"] == "任务A-巡检公式")
+            assert "顺便重点看慢计算" in t_steer["steers"]
+
+            # B 试图删除 A 的轮次 -> 必须删 0 条
+            r_b_del = await client.delete(f"/api/ai/turns/{t_steer['turn_id']}", headers=headers_b)
+            assert r_b_del.json()["deleted"] == 0
+
+            # A 删除自己单条轮次 -> 成功剩 1 条
+            r_a_del = await client.delete(f"/api/ai/turns/{t_steer['turn_id']}", headers=headers_a)
+            assert r_a_del.json()["deleted"] == 1
+            turns_a2 = (await client.get("/api/ai/turns", headers=headers_a)).json()["items"]
+            assert len(turns_a2) == 1
+
+            # A 清空自身全部历史 -> 归零
+            r_clr = await client.post("/api/ai/turns/delete", headers=headers_a, json={"clear_all": True})
+            assert r_clr.status_code == 200
+            assert len((await client.get("/api/ai/turns", headers=headers_a)).json()["items"]) == 0
+
+    asyncio.run(_run())
+
+
+def test_ai_60_concurrent_users_isolated_no_conflict(tmp_path: Path):
+    """60 人同一时刻真正并发使用 AI 交互压测（远超 ≥50 人指标），验证峰值 60 活跃、零锁冲突、零串台。"""
+    user_count = 60
+
+    async def _run():
+        hold = asyncio.Event()
+        mock = SlowSteerMockDeepSeek(hold_event=hold, delay_sec=0.0)
+        mock.expected_parallel = user_count
+        app = _make_ai_app(tmp_path, mock)
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. 同时发起 60 路独立用户请求，并用同步屏障强制 60 路同一瞬间全部处于运行中
+            tasks = [
+                asyncio.create_task(
+                    client.post(
+                        "/api/ai/chat/stream",
+                        headers={"X-AI-Client-Id": f"cli_user_{idx:02d}"},
+                        json={"message": f"用户{idx:02d}的独立巡检任务"},
+                    )
+                )
+                for idx in range(user_count)
+            ]
+            await asyncio.wait_for(mock.all_entered.wait(), timeout=15.0)
+
+            # 校验峰值活跃并发数确实达到 60 路且并发上限 ≥ 50
+            rt_peak = (await client.get("/api/ai/runtime", headers={"X-AI-Client-Id": "cli_user_00"})).json()
+            assert rt_peak["active_runs"] == user_count
+            assert rt_peak["max_concurrent_runs"] >= 50
+
+            # 2. 在 60 路同时运行期间，为前 20 位用户并发通过 HTTP 注入各自修正指令（Steer）
+            with app.state.ai_harness._lock:
+                run_by_owner = {r.owner_id: r.run_id for r in app.state.ai_harness._active_runs.values()}
+            assert len(run_by_owner) == user_count
+
+            steer_resps = await asyncio.gather(
+                *[
+                    client.post(
+                        f"/api/ai/runs/{run_by_owner[f'cli_user_{idx:02d}']}/steer",
+                        headers={"X-AI-Client-Id": f"cli_user_{idx:02d}"},
+                        json={"text": f"用户{idx:02d}补充要求"},
+                    )
+                    for idx in range(20)
+                ]
+            )
+            for r in steer_resps:
+                assert r.status_code == 200 and r.json()["injected"] is True
+
+            # 验证用户 00 试图向用户 01 的运行中流插入指令 -> 403 拒绝
+            r_cross = await client.post(
+                f"/api/ai/runs/{run_by_owner['cli_user_01']}/steer",
+                headers={"X-AI-Client-Id": "cli_user_00"},
+                json={"text": "跨用户越权插入"},
+            )
+            assert r_cross.status_code == 403
+
+            # 3. 放行屏障，60 路并发执行工具、落库 SQLite 并完成各自 SSE 输出
+            hold.set()
+            resps = await asyncio.gather(*tasks)
+            for idx, resp in enumerate(resps):
+                assert resp.status_code == 200
+                evs = _parse_sse_events(resp.text)
+                assert any(e.get("type") == "done" for e in evs), f"user {idx} 未完成: {evs}"
+                reply = "".join(e.get("delta", "") for e in evs if e.get("type") == "content_delta")
+                prompt = f"用户{idx:02d}的独立巡检任务"
+                assert f"REPLY[{prompt}]" in reply
+                if idx < 20:
+                    assert f"STEER_ACK:用户{idx:02d}补充要求" in reply
+
+            # 4. 校验 60 位用户各自历史完全独立、零串台
+            async def _verify_owner(idx: int):
+                cid = f"cli_user_{idx:02d}"
+                prompt = f"用户{idx:02d}的独立巡检任务"
+                turns = (await client.get("/api/ai/turns", headers={"X-AI-Client-Id": cid})).json()["items"]
+                assert len(turns) == 1
+                assert turns[0]["prompt"] == prompt
+                assert f"REPLY[{prompt}]" in turns[0]["reply"]
+                if idx < 20:
+                    assert f"用户{idx:02d}补充要求" in turns[0]["steers"]
+
+            await asyncio.gather(*[_verify_owner(i) for i in range(user_count)])
+
+            # 5. 前 10 位用户并发清空自己的历史，其余 50 位用户的历史必须 100% 完好无损
+            await asyncio.gather(
+                *[
+                    client.post(
+                        "/api/ai/turns/delete",
+                        headers={"X-AI-Client-Id": f"cli_user_{i:02d}"},
+                        json={"clear_all": True},
+                    )
+                    for i in range(10)
+                ]
+            )
+            for i in range(10):
+                t_cleared = (await client.get("/api/ai/turns", headers={"X-AI-Client-Id": f"cli_user_{i:02d}"})).json()["items"]
+                assert len(t_cleared) == 0
+            for i in range(10, user_count):
+                t_intact = (await client.get("/api/ai/turns", headers={"X-AI-Client-Id": f"cli_user_{i:02d}"})).json()["items"]
+                assert len(t_intact) == 1
+                assert t_intact[0]["prompt"] == f"用户{i:02d}的独立巡检任务"
+
+            # 6. 全部运行结束后活跃并发计数归零
+            rt_end = (await client.get("/api/ai/runtime", headers={"X-AI-Client-Id": "cli_user_10"})).json()
+            assert rt_end["active_runs"] == 0
+
+    asyncio.run(_run())

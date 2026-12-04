@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import threading
@@ -44,6 +45,7 @@ DEFAULT_AI_CONFIG: dict[str, Any] = {
 }
 
 MAX_TOOL_OUTPUT_CHARS = 6500
+MAX_CONCURRENT_RUNS = 128
 
 
 def _mask_api_key(key: str) -> str:
@@ -102,11 +104,25 @@ class ToolSpec:
 
 
 @dataclass
+class ActiveRun:
+    """单路正在执行的流式对话上下文（按 run_id 独立隔离，支持 10+ 人并发）。"""
+
+    run_id: str
+    owner_id: str
+    session_id: str
+    turn_id: str
+    steers: list[str] = field(default_factory=list)
+    created_at: float = field(default_factory=time.time)
+
+
+@dataclass
 class PendingApproval:
     """挂起等待工程师审批的高危工具调用批次。"""
 
     approval_id: str
+    owner_id: str
     session_id: str
+    turn_id: str
     model: str
     temperature: float
     max_steps: int
@@ -123,7 +139,29 @@ class PendingApproval:
 
 
 class DeepSeekClient:
-    """DeepSeek OpenAI 兼容异步流式客户端。"""
+    """DeepSeek OpenAI 兼容异步流式客户端（连接池复用，支撑高并发长连接）。"""
+
+    def __init__(self) -> None:
+        self._client: httpx.AsyncClient | None = None
+        self._client_loop_id: int | None = None
+
+    def _get_async_client(self, timeout: float = 120.0) -> httpx.AsyncClient:
+        loop_id = id(asyncio.get_running_loop())
+        if (
+            self._client is None
+            or self._client.is_closed
+            or self._client_loop_id != loop_id
+        ):
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, connect=15.0),
+                limits=httpx.Limits(
+                    max_connections=160,
+                    max_keepalive_connections=80,
+                    keepalive_expiry=30.0,
+                ),
+            )
+            self._client_loop_id = loop_id
+        return self._client
 
     async def stream_chat(
         self,
@@ -163,60 +201,66 @@ class DeepSeekClient:
         tc_acc: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] = {}
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=15.0)) as client:
-            async with client.stream("POST", url, headers=headers, json=payload) as resp:
-                if resp.status_code >= 400:
-                    raw = (await resp.aread()).decode("utf-8", errors="replace")
-                    raise RuntimeError(f"DeepSeek API 返回 {resp.status_code}: {raw[:400]}")
+        client = self._get_async_client(timeout=timeout)
+        async with client.stream(
+            "POST",
+            url,
+            headers=headers,
+            json=payload,
+            timeout=httpx.Timeout(timeout, connect=15.0),
+        ) as resp:
+            if resp.status_code >= 400:
+                raw = (await resp.aread()).decode("utf-8", errors="replace")
+                raise RuntimeError(f"DeepSeek API 返回 {resp.status_code}: {raw[:400]}")
 
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    if not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if not data_str:
-                        continue
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(chunk.get("usage"), dict):
-                        usage = chunk["usage"]
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
+            async for line in resp.aiter_lines():
+                if not line:
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if not data_str:
+                    continue
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(chunk.get("usage"), dict):
+                    usage = chunk["usage"]
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
 
-                    r_piece = delta.get("reasoning_content")
-                    if r_piece:
-                        reasoning_parts.append(r_piece)
-                        yield {"type": "reasoning_delta", "delta": r_piece}
+                r_piece = delta.get("reasoning_content")
+                if r_piece:
+                    reasoning_parts.append(r_piece)
+                    yield {"type": "reasoning_delta", "delta": r_piece}
 
-                    c_piece = delta.get("content")
-                    if c_piece:
-                        content_parts.append(c_piece)
-                        yield {"type": "content_delta", "delta": c_piece}
+                c_piece = delta.get("content")
+                if c_piece:
+                    content_parts.append(c_piece)
+                    yield {"type": "content_delta", "delta": c_piece}
 
-                    for tc in delta.get("tool_calls") or []:
-                        idx = int(tc.get("index", 0))
-                        entry = tc_acc.setdefault(
-                            idx,
-                            {
-                                "id": "",
-                                "type": "function",
-                                "function": {"name": "", "arguments": ""},
-                            },
-                        )
-                        if tc.get("id"):
-                            entry["id"] = str(tc["id"])
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            entry["function"]["name"] += str(fn["name"])
-                        if fn.get("arguments"):
-                            entry["function"]["arguments"] += str(fn["arguments"])
+                for tc in delta.get("tool_calls") or []:
+                    idx = int(tc.get("index", 0))
+                    entry = tc_acc.setdefault(
+                        idx,
+                        {
+                            "id": "",
+                            "type": "function",
+                            "function": {"name": "", "arguments": ""},
+                        },
+                    )
+                    if tc.get("id"):
+                        entry["id"] = str(tc["id"])
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        entry["function"]["name"] += str(fn["name"])
+                    if fn.get("arguments"):
+                        entry["function"]["arguments"] += str(fn["arguments"])
 
         tool_calls = [tc_acc[k] for k in sorted(tc_acc.keys())]
         for i, tc in enumerate(tool_calls):
@@ -1068,6 +1112,62 @@ class AgentHarness:
         self.llm = llm_client or DeepSeekClient()
         self._lock = threading.RLock()
         self._pending: dict[str, PendingApproval] = {}
+        self._active_runs: dict[str, ActiveRun] = {}
+        self._tool_executor = ThreadPoolExecutor(max_workers=64, thread_name_prefix="ai_tool_")
+        self._kpi_cache_at: float = 0.0
+        self._kpi_cache_val: dict[str, Any] = {}
+
+    def get_runtime_stats(self, *, owner_id: str | None = None) -> dict[str, Any]:
+        """返回当前多用户并发运行概况。"""
+        with self._lock:
+            total_runs = len(self._active_runs)
+            own_runs = (
+                sum(1 for r in self._active_runs.values() if r.owner_id == owner_id)
+                if owner_id
+                else total_runs
+            )
+            own_pending = (
+                sum(1 for p in self._pending.values() if p.owner_id == owner_id)
+                if owner_id
+                else len(self._pending)
+            )
+            return {
+                "active_runs": total_runs,
+                "owner_active_runs": own_runs,
+                "max_concurrent_runs": MAX_CONCURRENT_RUNS,
+                "pending_approvals": own_pending,
+            }
+
+    def steer_run(self, run_id: str, text: str, *, owner_id: str = "default") -> dict[str, Any]:
+        """向当前用户正在运行的对话流注入补充/修正指令（跨用户严格拒绝）。"""
+        clean = (text or "").strip()
+        if not clean:
+            return {"injected": False, "reason": "empty"}
+        with self._lock:
+            run = self._active_runs.get(run_id)
+            if run is None:
+                return {"injected": False, "reason": "not_found"}
+            if run.owner_id != owner_id:
+                return {"injected": False, "reason": "forbidden"}
+            run.steers.append(clean)
+            return {
+                "injected": True,
+                "run_id": run.run_id,
+                "session_id": run.session_id,
+                "turn_id": run.turn_id,
+                "queued": len(run.steers),
+            }
+
+    def _pop_run_steers(self, run_id: str) -> list[str]:
+        if not run_id:
+            return []
+        with self._lock:
+            run = self._active_runs.get(run_id)
+            if run is None or not run.steers:
+                return []
+            items = list(run.steers)
+            run.steers.clear()
+            return items
 
     # -------------------- 配置读写与脱敏 --------------------
 
@@ -1154,11 +1254,23 @@ class AgentHarness:
 
     # -------------------- 上下文与审批策略 --------------------
 
+    def _get_cached_kpi(self) -> dict[str, Any]:
+        """2 秒短缓存全站概览指标，防止 50+ 并发提问同时重复全表扫描。"""
+        now = time.monotonic()
+        with self._lock:
+            if self._kpi_cache_val and (now - self._kpi_cache_at) < 2.0:
+                return dict(self._kpi_cache_val)
+        dash = self.engine.get_dashboard_snapshot()
+        kpi = dict(dash.get("kpi") or {})
+        with self._lock:
+            self._kpi_cache_val = kpi
+            self._kpi_cache_at = now
+        return kpi
+
     def _build_system_prompt(
         self, ui_context: dict[str, Any], *, role: str, can_edit: bool
     ) -> str:
-        dash = self.engine.get_dashboard_snapshot()
-        kpi = dash.get("kpi") or {}
+        kpi = self._get_cached_kpi()
         lines = [
             "你是 Formula Studio 工业实时公式工作台的内置 AI 工程助手（基于 DeepSeek + Agent Harness）。",
             "你的目标是帮值班员和自动化工程师高效查库、写公式、排错、诊断依赖与性能瓶颈、以及在安全护栏下执行变更。",
@@ -1256,6 +1368,7 @@ class AgentHarness:
         tc: dict[str, Any],
         *,
         session_id: str,
+        turn_id: str = "",
         actor: str,
         role: str,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1283,6 +1396,7 @@ class AgentHarness:
                 tool_call_id=tc_id,
                 tool_name=name,
                 meta={"status": "error", "risk_level": "read"},
+                turn_id=turn_id,
             )
             return (
                 {"role": "tool", "tool_call_id": tc_id, "content": out_str},
@@ -1300,7 +1414,8 @@ class AgentHarness:
             )
 
         try:
-            result = await asyncio.to_thread(spec.handler, parsed_args)
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(self._tool_executor, spec.handler, parsed_args)
             ms = round((time.perf_counter() - t0) * 1000.0, 1)
             out_str = _truncate_json(result)
             if spec.risk_level != "read":
@@ -1319,6 +1434,7 @@ class AgentHarness:
                 tool_call_id=tc_id,
                 tool_name=name,
                 meta={"status": "ok", "risk_level": spec.risk_level, "duration_ms": ms},
+                turn_id=turn_id,
             )
             ev: dict[str, Any] = {
                 "type": "tool_result",
@@ -1355,6 +1471,7 @@ class AgentHarness:
                 tool_call_id=tc_id,
                 tool_name=name,
                 meta={"status": "error", "risk_level": spec.risk_level, "duration_ms": ms},
+                turn_id=turn_id,
             )
             return (
                 {"role": "tool", "tool_call_id": tc_id, "content": out_str},
@@ -1372,12 +1489,51 @@ class AgentHarness:
                 },
             )
 
-    # -------------------- ReAct 主循环（流式 SSE 事件产出） --------------------
+    # -------------------- ReAct 主循环（流式 SSE 事件产出 + 运行中 Steer 消费） --------------------
+
+    def _consume_steers_into_messages(
+        self,
+        *,
+        run_id: str,
+        session_id: str,
+        turn_id: str,
+        llm_messages: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """弹出该 run_id 的待处理插入指令，持久化并追加至推理上下文。"""
+        steers = self._pop_run_steers(run_id)
+        events: list[dict[str, Any]] = []
+        for s in steers:
+            self.engine.store.append_ai_message(
+                session_id,
+                role="user",
+                content=s,
+                meta={"is_steer": True, "run_id": run_id},
+                turn_id=turn_id,
+            )
+            llm_messages.append(
+                {
+                    "role": "user",
+                    "content": f"【用户在当前任务执行中途插入的补充/修正指令，请立刻结合该要求调整后续步骤与最终回复】\n{s}",
+                }
+            )
+            events.append(
+                {
+                    "type": "steer_applied",
+                    "run_id": run_id,
+                    "session_id": session_id,
+                    "turn_id": turn_id,
+                    "text": s,
+                }
+            )
+        return events
 
     async def _run_react_loop(
         self,
         *,
+        run_id: str,
+        owner_id: str,
         session_id: str,
+        turn_id: str,
         llm_messages: list[dict[str, Any]],
         api_key: str,
         base_url: str,
@@ -1394,8 +1550,22 @@ class AgentHarness:
         openai_tools = self.registry.openai_tools()
         recent_signatures: list[str] = []
 
-        for step in range(start_step, max_steps + 1):
-            yield {"type": "step", "step": step, "max_steps": max_steps}
+        step = start_step
+        effective_limit = max_steps
+        while step <= effective_limit:
+            # 每步开始前消费可能已排队插入的修正指令
+            for sev in self._consume_steers_into_messages(
+                run_id=run_id, session_id=session_id, turn_id=turn_id, llm_messages=llm_messages
+            ):
+                yield sev
+
+            yield {
+                "type": "step",
+                "run_id": run_id,
+                "turn_id": turn_id,
+                "step": step,
+                "max_steps": effective_limit,
+            }
             turn_content = ""
             turn_reasoning = ""
             turn_calls: list[dict[str, Any]] = []
@@ -1418,7 +1588,14 @@ class AgentHarness:
                         turn_reasoning = ev["reasoning"]
                         turn_calls = ev["tool_calls"]
             except Exception as exc:
-                yield {"type": "error", "message": str(exc)}
+                self.engine.store.append_ai_message(
+                    session_id,
+                    role="assistant",
+                    content=str(exc),
+                    meta={"step": step, "model": model, "status": "error"},
+                    turn_id=turn_id,
+                )
+                yield {"type": "error", "run_id": run_id, "turn_id": turn_id, "message": str(exc)}
                 return
 
             # 持久化本轮 assistant 回复
@@ -1429,6 +1606,7 @@ class AgentHarness:
                 reasoning=turn_reasoning,
                 tool_calls=turn_calls,
                 meta={"step": step, "model": model},
+                turn_id=turn_id,
             )
             assistant_msg: dict[str, Any] = {"role": "assistant", "content": turn_content or ""}
             if turn_calls:
@@ -1437,9 +1615,25 @@ class AgentHarness:
                 assistant_msg["reasoning_content"] = turn_reasoning
             llm_messages.append(assistant_msg)
 
-            # 无工具调用 -> 推理结束
+            # 无工具调用 -> 先检查流式生成期间是否插入了修正指令
             if not turn_calls:
-                yield {"type": "done", "session_id": session_id, "steps_used": step}
+                late_steers = self._consume_steers_into_messages(
+                    run_id=run_id, session_id=session_id, turn_id=turn_id, llm_messages=llm_messages
+                )
+                if late_steers:
+                    for sev in late_steers:
+                        yield sev
+                    if step >= effective_limit:
+                        effective_limit = min(max_steps + 2, step + 1)
+                    step += 1
+                    continue
+                yield {
+                    "type": "done",
+                    "run_id": run_id,
+                    "session_id": session_id,
+                    "turn_id": turn_id,
+                    "steps_used": step,
+                }
                 return
 
             # 逐个校验并执行本轮工具调用
@@ -1457,7 +1651,13 @@ class AgentHarness:
                         ensure_ascii=False,
                     )
                     self.engine.store.append_ai_message(
-                        session_id, role="tool", content=msg_txt, tool_call_id=tc["id"], tool_name=tname
+                        session_id,
+                        role="tool",
+                        content=msg_txt,
+                        tool_call_id=tc["id"],
+                        tool_name=tname,
+                        meta={"status": "blocked", "risk_level": spec.risk_level if spec else "read"},
+                        turn_id=turn_id,
                     )
                     llm_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": msg_txt})
                     yield {
@@ -1487,6 +1687,7 @@ class AgentHarness:
                         tool_call_id=tc["id"],
                         tool_name=tname,
                         meta={"status": "denied_readonly", "risk_level": spec.risk_level},
+                        turn_id=turn_id,
                     )
                     llm_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": deny_txt})
                     yield {
@@ -1506,10 +1707,11 @@ class AgentHarness:
                     approval_id = f"apr_{uuid.uuid4().hex[:12]}"
                     to_approve = [tc]
                     remaining = turn_calls[idx + 1 :]
-                    # 把紧跟在后面的同批次非只读调用一并打包进审批单，体验更顺畅
                     pending_obj = PendingApproval(
                         approval_id=approval_id,
+                        owner_id=owner_id,
                         session_id=session_id,
+                        turn_id=turn_id,
                         model=model,
                         temperature=temperature,
                         max_steps=max_steps,
@@ -1524,7 +1726,6 @@ class AgentHarness:
                         remaining_calls=remaining,
                     )
                     with self._lock:
-                        # 清理超过 30 分钟的过期挂起单
                         cutoff = time.time() - 1800
                         for k in list(self._pending.keys()):
                             if self._pending[k].created_at < cutoff:
@@ -1539,7 +1740,9 @@ class AgentHarness:
                     yield {
                         "type": "approval_required",
                         "approval_id": approval_id,
+                        "run_id": run_id,
                         "session_id": session_id,
+                        "turn_id": turn_id,
                         "tool": {
                             "tool_call_id": tc["id"],
                             "name": spec.name,
@@ -1564,18 +1767,26 @@ class AgentHarness:
                     "arguments": args_preview,
                 }
                 tool_msg, tool_ev = await self._execute_tool_call(
-                    tc, session_id=session_id, actor=actor, role=role
+                    tc, session_id=session_id, turn_id=turn_id, actor=actor, role=role
                 )
                 llm_messages.append(tool_msg)
                 yield tool_ev
                 if tool_ev.get("status") == "ok" and tool_ev.get("refresh_hint") not in (None, "none"):
                     yield {"type": "ui_refresh", "scope": tool_ev["refresh_hint"]}
 
+            step += 1
+
         yield {
             "type": "content_delta",
-            "delta": f"\n\n> 已达到单轮最大自主工具步数上限（{max_steps} 步），以上为当前收集到的阶段结果。",
+            "delta": f"\n\n> 已达到单轮最大自主工具步数上限（{effective_limit} 步），以上为当前收集到的阶段结果。",
         }
-        yield {"type": "done", "session_id": session_id, "steps_used": max_steps}
+        yield {
+            "type": "done",
+            "run_id": run_id,
+            "session_id": session_id,
+            "turn_id": turn_id,
+            "steps_used": effective_limit,
+        }
 
     async def chat_stream(
         self,
@@ -1587,55 +1798,95 @@ class AgentHarness:
         actor: str = "engineer",
         role: str = "engineer",
         can_edit: bool = True,
+        owner_id: str = "default",
+        turn_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        """发起一轮流式 AI 助手对话。"""
+        """发起一轮流式 AI 助手对话（按 owner_id + run_id 独立并发隔离）。"""
         user_text = (message or "").strip()
         if not user_text:
             yield {"type": "error", "message": "请输入提问内容"}
             return
 
+        oid = (owner_id or "default").strip()[:96] or "default"
         eff = self.get_effective_runtime_config()
         model = (
             model_override
             if model_override in SUPPORTED_DEEPSEEK_MODELS
             else eff["model"]
         )
-        sid = (session_id or "").strip() or f"ai_{uuid.uuid4().hex[:12]}"
-        sess = self.engine.store.get_ai_session(sid)
+        sid = (session_id or "").strip()
+        sess = self.engine.store.get_ai_session(sid, owner_id=oid) if sid else None
         if sess is None:
+            # 传入的 session_id 不存在或属于其他用户时，自动为当前用户开辟新会话，严防串台
+            sid = sid if (sid and self.engine.store.get_ai_session(sid) is None) else f"ai_{uuid.uuid4().hex[:12]}"
             title = user_text.replace("\n", " ").strip()[:28] or "新会话"
-            sess = self.engine.store.create_ai_session(sid, title=title, model=model)
+            sess = self.engine.store.create_ai_session(sid, title=title, model=model, owner_id=oid)
         else:
             if sess["title"] == "新会话":
-                self.engine.store.update_ai_session(sid, title=user_text.replace("\n", " ")[:28], model=model)
+                self.engine.store.update_ai_session(
+                    sid, title=user_text.replace("\n", " ")[:28], model=model, owner_id=oid
+                )
             else:
-                self.engine.store.update_ai_session(sid, model=model)
+                self.engine.store.update_ai_session(sid, model=model, owner_id=oid)
 
-        ctx = ui_context or {}
-        self.engine.store.append_ai_message(sid, role="user", content=user_text, meta={"ui_context": ctx})
-        yield {"type": "session", "session_id": sid, "title": sess["title"], "model": model}
+        run_id = f"run_{uuid.uuid4().hex[:12]}"
+        tid = (turn_id or "").strip()[:64] or f"turn_{uuid.uuid4().hex[:12]}"
 
-        system_prompt = self._build_system_prompt(ctx, role=role, can_edit=can_edit)
-        llm_messages = self._build_llm_messages_from_session(
-            sid, system_prompt, include_reasoning=(model == "deepseek-reasoner")
-        )
+        with self._lock:
+            if len(self._active_runs) >= MAX_CONCURRENT_RUNS:
+                yield {
+                    "type": "error",
+                    "message": f"当前并发 AI 会话已达上限（{MAX_CONCURRENT_RUNS} 路），请稍后再试。",
+                }
+                return
+            self._active_runs[run_id] = ActiveRun(
+                run_id=run_id, owner_id=oid, session_id=sid, turn_id=tid
+            )
+            active_cnt = len(self._active_runs)
 
-        async for ev in self._run_react_loop(
-            session_id=sid,
-            llm_messages=llm_messages,
-            api_key=eff["api_key"],
-            base_url=eff["base_url"],
-            model=model,
-            temperature=eff["temperature"],
-            max_steps=eff["max_steps"],
-            start_step=1,
-            approval_mode=eff["approval_mode"],
-            ui_context=ctx,
-            actor=actor,
-            role=role,
-            can_edit=can_edit,
-        ):
-            yield ev
+        try:
+            ctx = ui_context or {}
+            self.engine.store.append_ai_message(
+                sid, role="user", content=user_text, meta={"ui_context": ctx, "run_id": run_id}, turn_id=tid
+            )
+            yield {
+                "type": "session",
+                "run_id": run_id,
+                "turn_id": tid,
+                "session_id": sid,
+                "owner_id": oid,
+                "title": sess["title"],
+                "model": model,
+                "active_runs": active_cnt,
+            }
+
+            system_prompt = self._build_system_prompt(ctx, role=role, can_edit=can_edit)
+            llm_messages = self._build_llm_messages_from_session(
+                sid, system_prompt, include_reasoning=(model == "deepseek-reasoner")
+            )
+
+            async for ev in self._run_react_loop(
+                run_id=run_id,
+                owner_id=oid,
+                session_id=sid,
+                turn_id=tid,
+                llm_messages=llm_messages,
+                api_key=eff["api_key"],
+                base_url=eff["base_url"],
+                model=model,
+                temperature=eff["temperature"],
+                max_steps=eff["max_steps"],
+                start_step=1,
+                approval_mode=eff["approval_mode"],
+                ui_context=ctx,
+                actor=actor,
+                role=role,
+                can_edit=can_edit,
+            ):
+                yield ev
+        finally:
+            with self._lock:
+                self._active_runs.pop(run_id, None)
 
     async def resolve_approval_stream(
         self,
@@ -1645,130 +1896,165 @@ class AgentHarness:
         actor: str = "engineer",
         role: str = "engineer",
         can_edit: bool = True,
+        owner_id: str = "default",
     ) -> AsyncIterator[dict[str, Any]]:
-        """工程师批准或拒绝挂起的高危动作后，续跑 Harness ReAct 闭环。"""
+        """工程师批准或拒绝挂起的高危动作后，续跑 Harness ReAct 闭环（强校验 owner_id 归属）。"""
+        oid = (owner_id or "default").strip()[:96] or "default"
         with self._lock:
-            pending = self._pending.pop(approval_id, None)
-        if pending is None:
-            yield {"type": "error", "message": "该审批请求不存在或已超时处理"}
-            return
+            pending = self._pending.get(approval_id)
+            if pending is None:
+                yield {"type": "error", "message": "该审批请求不存在或已超时处理"}
+                return
+            if pending.owner_id != oid:
+                yield {"type": "error", "message": "无权审批其他终端发起的挂起请求"}
+                return
+            self._pending.pop(approval_id, None)
+
         if approved and not can_edit:
             yield {"type": "error", "message": "当前为只读值班模式，无法批准写/控机操作"}
             return
 
         eff = self.get_effective_runtime_config()
         llm_messages = pending.llm_messages
+        run_id = f"run_{uuid.uuid4().hex[:12]}"
+        tid = pending.turn_id
 
-        # 1. 处理本审批项
-        for tc in pending.pending_calls:
-            fn = tc.get("function") or {}
-            tname = str(fn.get("name") or "")
-            spec = self.registry.get(tname)
-            if approved:
-                yield {
-                    "type": "tool_start",
-                    "tool_call_id": tc["id"],
-                    "name": tname,
-                    "title": spec.title if spec else tname,
-                    "risk_level": spec.risk_level if spec else "write",
-                    "approved": True,
-                }
+        with self._lock:
+            self._active_runs[run_id] = ActiveRun(
+                run_id=run_id, owner_id=oid, session_id=pending.session_id, turn_id=tid
+            )
+
+        try:
+            yield {
+                "type": "session",
+                "run_id": run_id,
+                "turn_id": tid,
+                "session_id": pending.session_id,
+                "owner_id": oid,
+                "model": pending.model,
+            }
+
+            # 1. 处理本审批项
+            for tc in pending.pending_calls:
+                fn = tc.get("function") or {}
+                tname = str(fn.get("name") or "")
+                spec = self.registry.get(tname)
+                if approved:
+                    yield {
+                        "type": "tool_start",
+                        "tool_call_id": tc["id"],
+                        "name": tname,
+                        "title": spec.title if spec else tname,
+                        "risk_level": spec.risk_level if spec else "write",
+                        "approved": True,
+                    }
+                    tool_msg, tool_ev = await self._execute_tool_call(
+                        tc, session_id=pending.session_id, turn_id=tid, actor=actor, role=role
+                    )
+                    llm_messages.append(tool_msg)
+                    yield tool_ev
+                    if tool_ev.get("status") == "ok" and tool_ev.get("refresh_hint") not in (None, "none"):
+                        yield {"type": "ui_refresh", "scope": tool_ev["refresh_hint"]}
+                else:
+                    rej_payload = {"ok": False, "rejected_by_user": True, "message": "用户拒绝了本次操作，请勿重试相同写入，改用建议方案回复。"}
+                    rej_txt = json.dumps(rej_payload, ensure_ascii=False)
+                    self.engine.store.append_ai_message(
+                        pending.session_id,
+                        role="tool",
+                        content=rej_txt,
+                        tool_call_id=tc["id"],
+                        tool_name=tname,
+                        meta={"status": "rejected"},
+                        turn_id=tid,
+                    )
+                    llm_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": rej_txt})
+                    yield {
+                        "type": "tool_result",
+                        "tool_call_id": tc["id"],
+                        "name": tname,
+                        "title": spec.title if spec else tname,
+                        "risk_level": spec.risk_level if spec else "write",
+                        "status": "rejected",
+                        "summary": "工程师已拒绝执行",
+                        "result": rej_payload,
+                    }
+
+            # 2. 若同轮还有剩余未执行的 tool_calls，依次处理
+            for idx, tc in enumerate(pending.remaining_calls):
+                fn = tc.get("function") or {}
+                tname = str(fn.get("name") or "")
+                raw_args = fn.get("arguments") or "{}"
+                spec = self.registry.get(tname)
+                if spec is not None and self._needs_approval(spec.risk_level, pending.approval_mode):
+                    next_aid = f"apr_{uuid.uuid4().hex[:12]}"
+                    next_pending = PendingApproval(
+                        approval_id=next_aid,
+                        owner_id=oid,
+                        session_id=pending.session_id,
+                        turn_id=tid,
+                        model=pending.model,
+                        temperature=pending.temperature,
+                        max_steps=pending.max_steps,
+                        current_step=pending.current_step,
+                        approval_mode=pending.approval_mode,
+                        ui_context=pending.ui_context,
+                        actor=actor,
+                        role=role,
+                        can_edit=can_edit,
+                        llm_messages=llm_messages,
+                        pending_calls=[tc],
+                        remaining_calls=pending.remaining_calls[idx + 1 :],
+                    )
+                    with self._lock:
+                        self._pending[next_aid] = next_pending
+                    try:
+                        parsed_preview = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    except Exception:
+                        parsed_preview = {"raw": str(raw_args)}
+                    yield {
+                        "type": "approval_required",
+                        "approval_id": next_aid,
+                        "run_id": run_id,
+                        "session_id": pending.session_id,
+                        "turn_id": tid,
+                        "tool": {
+                            "tool_call_id": tc["id"],
+                            "name": spec.name,
+                            "title": spec.title,
+                            "risk_level": spec.risk_level,
+                            "arguments": parsed_preview,
+                        },
+                    }
+                    return
+
                 tool_msg, tool_ev = await self._execute_tool_call(
-                    tc, session_id=pending.session_id, actor=actor, role=role
+                    tc, session_id=pending.session_id, turn_id=tid, actor=actor, role=role
                 )
                 llm_messages.append(tool_msg)
                 yield tool_ev
                 if tool_ev.get("status") == "ok" and tool_ev.get("refresh_hint") not in (None, "none"):
                     yield {"type": "ui_refresh", "scope": tool_ev["refresh_hint"]}
-            else:
-                rej_payload = {"ok": False, "rejected_by_user": True, "message": "用户拒绝了本次操作，请勿重试相同写入，改用建议方案回复。"}
-                rej_txt = json.dumps(rej_payload, ensure_ascii=False)
-                self.engine.store.append_ai_message(
-                    pending.session_id,
-                    role="tool",
-                    content=rej_txt,
-                    tool_call_id=tc["id"],
-                    tool_name=tname,
-                    meta={"status": "rejected"},
-                )
-                llm_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": rej_txt})
-                yield {
-                    "type": "tool_result",
-                    "tool_call_id": tc["id"],
-                    "name": tname,
-                    "title": spec.title if spec else tname,
-                    "risk_level": spec.risk_level if spec else "write",
-                    "status": "rejected",
-                    "summary": "工程师已拒绝执行",
-                    "result": rej_payload,
-                }
 
-        # 2. 若同轮还有剩余未执行的 tool_calls，依次处理
-        for idx, tc in enumerate(pending.remaining_calls):
-            fn = tc.get("function") or {}
-            tname = str(fn.get("name") or "")
-            raw_args = fn.get("arguments") or "{}"
-            spec = self.registry.get(tname)
-            if spec is not None and self._needs_approval(spec.risk_level, pending.approval_mode):
-                next_aid = f"apr_{uuid.uuid4().hex[:12]}"
-                next_pending = PendingApproval(
-                    approval_id=next_aid,
-                    session_id=pending.session_id,
-                    model=pending.model,
-                    temperature=pending.temperature,
-                    max_steps=pending.max_steps,
-                    current_step=pending.current_step,
-                    approval_mode=pending.approval_mode,
-                    ui_context=pending.ui_context,
-                    actor=actor,
-                    role=role,
-                    can_edit=can_edit,
-                    llm_messages=llm_messages,
-                    pending_calls=[tc],
-                    remaining_calls=pending.remaining_calls[idx + 1 :],
-                )
-                with self._lock:
-                    self._pending[next_aid] = next_pending
-                try:
-                    parsed_preview = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                except Exception:
-                    parsed_preview = {"raw": str(raw_args)}
-                yield {
-                    "type": "approval_required",
-                    "approval_id": next_aid,
-                    "session_id": pending.session_id,
-                    "tool": {
-                        "tool_call_id": tc["id"],
-                        "name": spec.name,
-                        "title": spec.title,
-                        "risk_level": spec.risk_level,
-                        "arguments": parsed_preview,
-                    },
-                }
-                return
-
-            tool_msg, tool_ev = await self._execute_tool_call(
-                tc, session_id=pending.session_id, actor=actor, role=role
-            )
-            llm_messages.append(tool_msg)
-            yield tool_ev
-            if tool_ev.get("status") == "ok" and tool_ev.get("refresh_hint") not in (None, "none"):
-                yield {"type": "ui_refresh", "scope": tool_ev["refresh_hint"]}
-
-        # 3. 续跑后续 ReAct 推理轮次
-        async for ev in self._run_react_loop(
-            session_id=pending.session_id,
-            llm_messages=llm_messages,
-            api_key=eff["api_key"],
-            base_url=eff["base_url"],
-            model=pending.model,
-            temperature=pending.temperature,
-            max_steps=pending.max_steps,
-            start_step=pending.current_step + 1,
-            approval_mode=pending.approval_mode,
-            ui_context=pending.ui_context,
-            actor=actor,
-            role=role,
-            can_edit=can_edit,
-        ):
-            yield ev
+            # 3. 续跑后续 ReAct 推理轮次
+            async for ev in self._run_react_loop(
+                run_id=run_id,
+                owner_id=oid,
+                session_id=pending.session_id,
+                turn_id=tid,
+                llm_messages=llm_messages,
+                api_key=eff["api_key"],
+                base_url=eff["base_url"],
+                model=pending.model,
+                temperature=pending.temperature,
+                max_steps=pending.max_steps,
+                start_step=pending.current_step + 1,
+                approval_mode=pending.approval_mode,
+                ui_context=pending.ui_context,
+                actor=actor,
+                role=role,
+                can_edit=can_edit,
+            ):
+                yield ev
+        finally:
+            with self._lock:
+                self._active_runs.pop(run_id, None)

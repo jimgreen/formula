@@ -128,10 +128,24 @@ const state = {
   ai: {
     config: null,
     sessions: [],
+    turns: [],
     currentSessionId: null,
+    currentRunId: null,
+    currentTurnId: null,
+    activeTurnObj: null,
+    selectedTurnId: null,
+    currentResult: null,
+    activeTab: "log",
     streaming: false,
     abortCtrl: null,
     draftRegistry: {},
+    queue: [],
+    queueCollapsed: false,
+    sidebarOpen: true,
+    sidebarMode: "docked",
+    sidebarWidth: 248,
+    maximized: false,
+    winRect: null,
   },
 };
 
@@ -477,6 +491,7 @@ function updateFilterBadges() {
 }
 
 function applyLanguage(lang) {
+  hideInstantTooltip();
   I18N.setLang(lang);
   applySidebarModeUi();
   updatePrefsButtonTitle();
@@ -493,6 +508,11 @@ function applyLanguage(lang) {
   updateFilterBadges();
   applyAuthState(state.auth);
   drawTrendChart();
+  if (!$("#aiModal")?.classList.contains("hidden")) {
+    renderAiHistorySidebar(true);
+    renderAiCommandQueue();
+    if (state.ai.currentResult) renderAiResultPane(state.ai.currentResult, true);
+  }
   requestAnimationFrame(() => syncSideNavIndicator(true));
 }
 
@@ -509,6 +529,7 @@ function applyTheme(themeName) {
   if (!$("#prefsPopover")?.classList.contains("hidden")) {
     renderPrefsPopover();
   }
+  syncAiResultIframeTheme();
   drawTrendChart();
   if (state.view === "dashboard") {
     requestAnimationFrame(drawHeroFlowLines);
@@ -931,8 +952,17 @@ async function loadMeta() {
 function updateSchedulerUi(sched) {
   if (!sched) return;
   const running = Boolean(sched.running);
-  $("#schedDotTop").classList.toggle("is-running", running);
-  $("#schedLabelTop").textContent = I18N.t(running ? "sched.running" : "sched.stopped");
+  const schedDot = $("#schedDotTop");
+  if (schedDot) schedDot.classList.toggle("is-running", running);
+  const schedLbl = $("#schedLabelTop");
+  const schedTitle = I18N.t(running ? "sched.running" : "sched.stopped");
+  if (schedLbl) schedLbl.textContent = schedTitle;
+  const schedBtn = $("#btnToggleSchedTop");
+  if (schedBtn) {
+    schedBtn.classList.toggle("is-running", running);
+    schedBtn.title = schedTitle;
+    schedBtn.setAttribute("aria-label", schedTitle);
+  }
   $("#kpiCycles").textContent = String(sched.cycle_count ?? 0);
 
   const ew = sched.event_watch || {};
@@ -940,8 +970,15 @@ function updateSchedulerUi(sched) {
   if (ewDot) ewDot.classList.toggle("hidden", !ew.active);
   const modalDot = $("#eventWatchModalDot");
   const modalLbl = $("#eventWatchModalLabel");
+  const ewTitle = I18N.t(ew.enabled ? "events.watchOn" : "events.watchOff");
   if (modalDot) modalDot.classList.toggle("is-running", Boolean(ew.enabled));
-  if (modalLbl) modalLbl.textContent = I18N.t(ew.enabled ? "events.watchOn" : "events.watchOff");
+  if (modalLbl) modalLbl.textContent = ewTitle;
+  const ewBtn = $("#btnToggleEventWatch");
+  if (ewBtn) {
+    ewBtn.classList.toggle("is-running", Boolean(ew.enabled));
+    ewBtn.title = ewTitle;
+    ewBtn.setAttribute("aria-label", ewTitle);
+  }
   const tag = $("#eventsWatchTag");
   if (tag) {
     tag.textContent = `${ew.watched_formulas ?? 0}F · ${ew.watched_points ?? 0}P · #${ew.trigger_count ?? 0}`;
@@ -4985,9 +5022,15 @@ function applySidebarModeUi() {
   if (!isRail) {
     hideSidebarFlyout(true);
   }
-  if (modeBtn) modeBtn.classList.toggle("is-docked", isDocked);
+  const modeText = I18N.t(isDocked ? "sidebar.docked" : "sidebar.overlay");
+  if (modeBtn) {
+    modeBtn.classList.toggle("is-docked", isDocked);
+    const modeTitle = `${I18N.t("sidebar.modeSwitch")} · ${modeText}`;
+    modeBtn.title = modeTitle;
+    modeBtn.setAttribute("aria-label", modeTitle);
+  }
   if (modeLabel) {
-    modeLabel.textContent = I18N.t(isDocked ? "sidebar.docked" : "sidebar.overlay");
+    modeLabel.textContent = modeText;
   }
   if (modeIcon) {
     modeIcon.innerHTML = isDocked
@@ -5895,8 +5938,14 @@ function applyAuthState(session) {
   const btn = $("#btnAuthRole");
   const lbl = $("#authRoleLabel");
   const ico = $("#authRoleIcon");
-  if (btn) btn.classList.toggle("is-viewer", !editable);
-  if (lbl) lbl.textContent = I18N.t(editable ? "auth.roleEngineer" : "auth.roleViewer");
+  const roleText = I18N.t(editable ? "auth.roleEngineer" : "auth.roleViewer");
+  if (btn) {
+    btn.classList.toggle("is-viewer", !editable);
+    const roleTitle = `${I18N.t("auth.title")} · ${roleText}`;
+    btn.title = roleTitle;
+    btn.setAttribute("aria-label", roleTitle);
+  }
+  if (lbl) lbl.textContent = roleText;
   if (ico) {
     ico.innerHTML = editable
       ? '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>'
@@ -6884,9 +6933,17 @@ function renderBusStatus(bus) {
   }
   const toggleBtn = $("#btnToggleBusRun");
   if (toggleBtn) {
-    toggleBtn.textContent = I18N.t(bus.running ? "bus.stop" : "bus.start");
+    const busTitle = I18N.t(bus.running ? "bus.stop" : "bus.start");
+    toggleBtn.title = busTitle;
+    toggleBtn.setAttribute("aria-label", busTitle);
     toggleBtn.classList.toggle("btn-danger-ghost", Boolean(bus.running));
     toggleBtn.classList.toggle("btn-primary", !bus.running);
+    const runIcon = $("#busRunIcon");
+    if (runIcon) {
+      runIcon.innerHTML = bus.running
+        ? '<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>'
+        : '<polygon points="6 4 20 12 6 20 6 4"/>';
+    }
   }
   const statsEl = $("#busStatsBar");
   if (statsEl) {
@@ -7110,48 +7167,10 @@ function bindAdvancedFeatureEvents() {
   $("#btnExportAuditCsv")?.addEventListener("click", () => exportAuditReport("csv"));
   $("#btnExportAuditJson")?.addEventListener("click", () => exportAuditReport("json"));
 
-  // DeepSeek + Agent Harness AI 助手弹窗
-  $("#btnOpenAi")?.addEventListener("click", openAiModal);
-  $("#btnCloseAi")?.addEventListener("click", closeAiModal);
-  $("#btnAiToggleSettings")?.addEventListener("click", () => {
-    $("#aiSettingsPanel")?.classList.toggle("hidden");
-  });
-  $("#btnAiSaveConfig")?.addEventListener("click", saveAiConfig);
-  $("#btnAiTestConn")?.addEventListener("click", testAiConnection);
-  $("#btnAiNewSession")?.addEventListener("click", createNewAiSession);
-  $("#btnAiDelSession")?.addEventListener("click", deleteCurrentAiSession);
-  $("#aiSessionSelect")?.addEventListener("change", (e) => loadAiSessionMessages(e.target.value));
-  $("#btnAiSend")?.addEventListener("click", () => sendAiPrompt());
-  $("#btnAiStop")?.addEventListener("click", stopAiStreaming);
-  $("#aiPromptInput")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendAiPrompt();
-    }
-  });
-  $$("[data-ai-quick]").forEach((btn) => {
-    btn.addEventListener("click", () => triggerAiQuickTask(btn.dataset.aiQuick));
-  });
-  $("#aiMessages")?.addEventListener("click", (e) => {
-    const applyBtn = e.target.closest("[data-ai-apply-code]");
-    if (applyBtn) {
-      const key = applyBtn.dataset.aiApplyCode;
-      const entry = state.ai.draftRegistry[key];
-      if (entry) applyAiDraftToEditor(entry.code, entry.operands);
-      return;
-    }
-    const approveBtn = e.target.closest("[data-ai-approve]");
-    if (approveBtn) {
-      resolveAiApproval(approveBtn.dataset.aiApprove, true, approveBtn.closest(".ai-approval-card"));
-      return;
-    }
-    const rejectBtn = e.target.closest("[data-ai-reject]");
-    if (rejectBtn) {
-      resolveAiApproval(rejectBtn.dataset.aiReject, false, rejectBtn.closest(".ai-approval-card"));
-    }
-  });
+  // DeepSeek + Agent Harness AI 助手弹窗（窗口可调/历史侧栏/独立结果页/指令排队与实时插入）
+  initAiConsoleUi();
 
-  // 快捷键 Ctrl+K 唤起 AI 助手，ESC 快速关闭弹窗
+  // 快捷键 Ctrl+K 唤起 AI 助手，Alt+1/2/S/←/→ 切页翻阅，ESC 快速关闭弹窗
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -7159,7 +7178,23 @@ function bindAdvancedFeatureEvents() {
       else closeAiModal();
       return;
     }
+    if (!$("#aiModal")?.classList.contains("hidden") && e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === "1") { e.preventDefault(); switchAiTab("log"); return; }
+      if (e.key === "2") { e.preventDefault(); switchAiTab("result"); return; }
+      if (e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        switchAiTab(state.ai.activeTab === "split" ? "result" : "split");
+        return;
+      }
+      if (e.key === "ArrowLeft") { e.preventDefault(); stepAiResultTurn(-1); return; }
+      if (e.key === "ArrowRight") { e.preventDefault(); stepAiResultTurn(1); return; }
+    }
     if (e.key !== "Escape") return;
+    if (!$("#aiSbContextMenu")?.classList.contains("hidden")) {
+      closeAiSbContextMenu();
+      return;
+    }
+    if (!$("#confirmModal")?.classList.contains("hidden")) return;
     if (!$("#aiModal")?.classList.contains("hidden")) closeAiModal();
     else if (!$("#saveTemplateModal")?.classList.contains("hidden")) closeSaveTemplateModal();
     else if (!$("#templatesModal")?.classList.contains("hidden")) closeTemplatesModal();
@@ -7171,7 +7206,55 @@ function bindAdvancedFeatureEvents() {
   });
 }
 
-/* ---------------- 8. DeepSeek + Agent Harness AI 助手弹窗 ---------------- */
+/* ---------------- 8. DeepSeek + Agent Harness AI 助手控制台 ---------------- */
+
+const AI_LS_CLIENT_ID = "formula_ai_client_id_v1";
+const AI_LS_WIN_RECT = "formula_ai_win_rect_v1";
+const AI_LS_SB_OPEN = "formula_ai_sb_open_v1";
+const AI_LS_SB_MODE = "formula_ai_sb_mode_v1";
+const AI_LS_SB_W = "formula_ai_sb_w_v1";
+const AI_LS_SPLIT_W = "formula_ai_split_w_v1";
+
+function getAiClientId() {
+  let cid = localStorage.getItem(AI_LS_CLIENT_ID);
+  if (!cid || !/^cli_[a-z0-9]{6,20}$/i.test(cid)) {
+    const arr = new Uint8Array(5);
+    if (window.crypto?.getRandomValues) window.crypto.getRandomValues(arr);
+    else arr.forEach((_, i) => (arr[i] = Math.floor(Math.random() * 256)));
+    cid = "cli_" + Array.from(arr).map((b) => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem(AI_LS_CLIENT_ID, cid);
+  }
+  return cid;
+}
+
+function rotateAiClientId() {
+  const arr = new Uint8Array(5);
+  if (window.crypto?.getRandomValues) window.crypto.getRandomValues(arr);
+  else arr.forEach((_, i) => (arr[i] = Math.floor(Math.random() * 256)));
+  const next = "cli_" + Array.from(arr).map((b) => b.toString(16).padStart(2, "0")).join("");
+  localStorage.setItem(AI_LS_CLIENT_ID, next);
+  updateAiClientIdPill();
+  state.ai.currentSessionId = null;
+  state.ai.selectedTurnId = null;
+  state.ai.currentResult = null;
+  refreshAiConfigAndSessions();
+  toast(I18N.t("ai.newClientId"), "ok");
+}
+
+function updateAiClientIdPill() {
+  const pill = $("#btnAiClientId");
+  if (!pill) return;
+  pill.textContent = getAiClientId();
+}
+
+async function aiApiFetch(url, options = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    "X-AI-Client-Id": getAiClientId(),
+    ...(options.headers || {}),
+  };
+  return apiFetch(url, { ...options, headers });
+}
 
 function aiRiskMeta(level) {
   if (level === "high_control") return { cls: "badge-danger", label: I18N.t("ai.riskHighControl") };
@@ -7204,44 +7287,275 @@ function updateAiContextBadge() {
   el.textContent = f ? `${ctx.view} · ${f.code}` : `${ctx.view} · ${state.formulas.length}F`;
 }
 
+async function aiCopyText(text, btnEl = null) {
+  const s = String(text ?? "");
+  if (!s) return false;
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(s);
+      ok = true;
+    }
+  } catch {}
+  if (!ok) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = s;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand("copy");
+      ta.remove();
+    } catch {}
+  }
+  if (ok) {
+    if (btnEl && !btnEl.classList.contains("btn-icon-only")) {
+      const orig = btnEl.dataset.origLabel || btnEl.textContent;
+      btnEl.dataset.origLabel = orig;
+      btnEl.textContent = I18N.t("ai.copied");
+      clearTimeout(btnEl._cpTimer);
+      btnEl._cpTimer = setTimeout(() => {
+        btnEl.textContent = orig;
+      }, 1300);
+    } else {
+      toast(I18N.t("ai.copied"), "ok");
+    }
+  }
+  return ok;
+}
+
+function aiDownloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/* ---- 8A. 主画面主题同步到结果页 HTML iframe ---- */
+
+function buildAiHostThemePayload() {
+  const cs = getComputedStyle(document.documentElement);
+  const g = (name, fb = "") => (cs.getPropertyValue(name) || "").trim() || fb;
+  const theme = document.documentElement.getAttribute("data-theme") || "celestial-aurora";
+  const isLight = (document.documentElement.getAttribute("data-color-scheme") || "dark") === "light";
+  const bgCanvas = g("--bg-canvas", isLight ? "#F8FAFC" : "#0B1024");
+  const bgSurface = g("--bg-surface", isLight ? "#FFFFFF" : "#131B38");
+  const bgSolid = g("--bg-solid", bgSurface);
+  const bgSubtle = g("--bg-subtle", isLight ? "#F1F5F9" : "#1C284E");
+  const textPrimary = g("--text-primary", isLight ? "#0F172A" : "#F1F6FF");
+  const textSecondary = g("--text-secondary", isLight ? "#475569" : "#A6B8DC");
+  const textTertiary = g("--text-tertiary", textSecondary);
+  const accent = g("--accent", "#7DD3FC");
+  const accentSoft = g("--accent-soft", "rgba(125,211,252,0.15)");
+  const accentContrast = g("--accent-contrast", isLight ? "#FFFFFF" : "#0B1228");
+  const ok = g("--ok", "#6EE7B7");
+  const warn = g("--warn", "#FCD34D");
+  const danger = g("--danger", "#FDA4AF");
+  const border = g("--border", isLight ? "1px solid #E2E8F0" : "1px solid rgba(196,220,255,0.16)");
+  const borderColor = g("--border-color", isLight ? "#CBD5E1" : "rgba(196,220,255,0.16)");
+  const fontSans = g("--font-sans", '"Inter", "Segoe UI", "PingFang SC", sans-serif');
+  const fontMono = g("--font-mono", '"JetBrains Mono", Consolas, monospace');
+
+  const cssText = `
+    :root, html, html[data-theme] {
+      color-scheme: ${isLight ? "light" : "dark"} !important;
+      --font-sans: ${fontSans} !important;
+      --font-mono: ${fontMono} !important;
+      --bg-canvas: ${bgCanvas} !important;
+      --bg-surface: ${bgSurface} !important;
+      --bg-solid: ${bgSolid} !important;
+      --bg-subtle: ${bgSubtle} !important;
+      --bg: ${bgCanvas} !important;
+      --surface: ${bgSurface} !important;
+      --card: ${bgSurface} !important;
+      --text-primary: ${textPrimary} !important;
+      --text-secondary: ${textSecondary} !important;
+      --text-tertiary: ${textTertiary} !important;
+      --text: ${textPrimary} !important;
+      --muted: ${textSecondary} !important;
+      --accent: ${accent} !important;
+      --accent-soft: ${accentSoft} !important;
+      --accent-contrast: ${accentContrast} !important;
+      --ok: ${ok} !important;
+      --warn: ${warn} !important;
+      --danger: ${danger} !important;
+      --border: ${border} !important;
+      --border-color: ${borderColor} !important;
+    }
+    html, body {
+      background: ${bgCanvas} !important;
+      color: ${textPrimary} !important;
+      font-family: ${fontSans} !important;
+    }
+  `;
+  return { type: "fs-ai-theme-sync", theme, isLight, cssText };
+}
+
+function injectThemeIntoAiHtml(rawHtml) {
+  const payload = buildAiHostThemePayload();
+  const styleTag = `<style id="__fs_ai_theme_style__">${payload.cssText}</style>`;
+  const bridge =
+    `<script id="__fs_ai_theme_bridge__">(function(){` +
+    `function applyHost(d){if(!d||d.type!=="fs-ai-theme-sync")return;` +
+    `document.documentElement.setAttribute("data-theme",d.theme);` +
+    `var st=document.getElementById("__fs_ai_theme_style__");` +
+    `if(!st){st=document.createElement("style");st.id="__fs_ai_theme_style__";(document.head||document.documentElement).appendChild(st);}` +
+    `st.textContent=d.cssText;}` +
+    `window.addEventListener("message",function(e){applyHost(e.data);});` +
+    `})();<` + `/script>`;
+  let out = String(rawHtml ?? "");
+  if (/<\/head>/i.test(out)) {
+    out = out.replace(/<\/head>/i, `${styleTag}\n${bridge}\n</head>`);
+  } else {
+    out = `${styleTag}\n${bridge}\n${out}`;
+  }
+  return out;
+}
+
+function syncAiResultIframeTheme() {
+  const iframe = $("#aiResultViewport iframe.ai-result-iframe");
+  if (!iframe || !iframe.contentWindow) return;
+  try {
+    iframe.contentWindow.postMessage(buildAiHostThemePayload(), "*");
+  } catch {}
+}
+
+/* ---- 8B. 富文本 Markdown 与内嵌 HTML 提取 ---- */
+
+function extractAiEmbeddedHtml(rawText) {
+  const src = String(rawText || "").replace(/\r\n?/g, "\n");
+  if (!src.includes("```")) return null;
+  const re = /```(?:html|htm)?\s*\n([\s\S]*?)```/gi;
+  let match;
+  while ((match = re.exec(src)) !== null) {
+    const body = (match[1] || "").trim();
+    if (/(?:<!doctype\s+html|<html[\s>])/i.test(body) && /<\/html>/i.test(body)) {
+      const titleM = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title = (titleM && titleM[1] ? titleM[1].trim() : "") || "HTML Report";
+      const textWithoutHtml = (src.slice(0, match.index) + "\n" + src.slice(match.index + match[0].length))
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      return { html: body, title, filename: "ai_result.html", textWithoutHtml };
+    }
+  }
+  return null;
+}
+
+function renderAiInlineMd(escaped) {
+  let s = escaped;
+  const codes = [];
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => {
+    codes.push(`<code>${c}</code>`);
+    return `\u0000C${codes.length - 1}\u0000`;
+  });
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  return s.replace(/\u0000C(\d+)\u0000/g, (_, idx) => codes[Number(idx)] || "");
+}
+
 function renderAiMarkdown(rawText) {
-  const src = String(rawText || "");
-  if (!src) return "";
+  const src = String(rawText || "").replace(/\r\n?/g, "\n");
+  if (!src.trim()) return "";
   const codeBlocks = [];
-  const placeholderText = src.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+  const text = src.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
     const cleanCode = String(code || "").replace(/\n$/, "");
     const key = `cb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     state.ai.draftRegistry[key] = { code: cleanCode, operands: null };
     const isPy = !lang || /^(py|python)$/i.test(lang);
     const applyBtn = isPy
-      ? `<button type="button" class="btn btn-xs" data-ai-apply-code="${key}">${escHtml(I18N.t("ai.applyToEditor"))}</button>`
+      ? `<button type="button" class="btn btn-xs btn-primary" data-ai-apply-code="${key}">${escHtml(I18N.t("ai.applyToEditor"))}</button>`
       : "";
-    const html = `
-      <div class="ai-code-block">
-        <div class="ai-code-head"><span class="mono">${escHtml(lang || "python")}</span>${applyBtn}</div>
-        <pre><code>${escHtml(cleanCode)}</code></pre>
-      </div>
-    `;
-    codeBlocks.push(html);
-    return `@@CODEBLOCK_${codeBlocks.length - 1}@@`;
+    const copyBtn = `<button type="button" class="btn btn-xs" data-ai-copy-code="${key}">${escHtml(I18N.t("ai.resCopy"))}</button>`;
+    codeBlocks.push(
+      `<div class="ai-code-block">` +
+        `<div class="ai-code-head"><span class="mono">${escHtml(lang || "python")}</span><span class="ai-code-head-ops">${copyBtn}${applyBtn}</span></div>` +
+        `<pre><code>${escHtml(cleanCode)}</code></pre>` +
+      `</div>`
+    );
+    return `\n\u0000B${codeBlocks.length - 1}\u0000\n`;
   });
 
-  let safe = escHtml(placeholderText);
-  // 行内代码与粗体
-  safe = safe.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-  safe = safe.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-  // 段落与换行
-  const paragraphs = safe.split(/\n{2,}/).map((p) => {
-    const trimmed = p.trim();
-    if (!trimmed) return "";
-    if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) return trimmed;
-    return `<p>${trimmed.replace(/\n/g, "<br/>")}</p>`;
-  });
-  let out = paragraphs.join("");
-  codeBlocks.forEach((blk, idx) => {
-    out = out.replace(`@@CODEBLOCK_${idx}@@`, blk);
-  });
-  return out;
+  const lines = text.split("\n");
+  const out = [];
+  let i = 0;
+  const isTableSep = (ln) => /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(ln);
+  const splitRow = (ln) => ln.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => renderAiInlineMd(escHtml(c.trim())));
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) { i += 1; continue; }
+    const blkM = trimmed.match(/^\u0000B(\d+)\u0000$/);
+    if (blkM) { out.push(codeBlocks[Number(blkM[1])] || ""); i += 1; continue; }
+    const hM = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hM) {
+      const lvl = hM[1].length;
+      out.push(`<h${lvl}>${renderAiInlineMd(escHtml(hM[2]))}</h${lvl}>`);
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith(">")) {
+      const q = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        q.push(renderAiInlineMd(escHtml(lines[i].trim().replace(/^>\s?/, ""))));
+        i += 1;
+      }
+      out.push(`<blockquote>${q.join("<br/>")}</blockquote>`);
+      continue;
+    }
+    if (trimmed.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const headers = splitRow(lines[i]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(splitRow(lines[i]));
+        i += 1;
+      }
+      const ths = headers.map((h) => `<th>${h}</th>`).join("");
+      const trs = rows.map((r) => `<tr>${headers.map((_, idx) => `<td>${r[idx] || ""}</td>`).join("")}</tr>`).join("");
+      out.push(`<div class="ai-md-table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+      continue;
+    }
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push(`<li>${renderAiInlineMd(escHtml(lines[i].replace(/^\s*[-*•]\s+/, "")))}</li>`);
+        i += 1;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(`<li>${renderAiInlineMd(escHtml(lines[i].replace(/^\s*\d+[.)]\s+/, "")))}</li>`);
+        i += 1;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+    const p = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\u0000B\d+\u0000$/.test(lines[i].trim()) &&
+      !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+      !lines[i].trim().startsWith(">") &&
+      !/^\s*[-*•]\s+/.test(lines[i]) &&
+      !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+      !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
+    ) {
+      p.push(renderAiInlineMd(escHtml(lines[i])));
+      i += 1;
+    }
+    out.push(`<p>${p.join("<br/>")}</p>`);
+  }
+  return out.join("");
 }
 
 function applyAiDraftToEditor(code, operands = null) {
@@ -7290,8 +7604,1009 @@ function applyAiDraftToEditor(code, operands = null) {
   toast(I18N.t("ai.appliedDraftToast"), "ok");
 }
 
+/* ---- 8C. 窗口自由移动、8 方向缩放与最大化记忆 ---- */
+
+function clampAiWinRect(rect) {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const minW = Math.min(620, vw - 16);
+  const minH = Math.min(440, vh - 16);
+  const w = Math.max(minW, Math.min(rect.width, vw - 12));
+  const h = Math.max(minH, Math.min(rect.height, vh - 12));
+  const l = Math.max(6, Math.min(rect.left, vw - w - 6));
+  const t = Math.max(6, Math.min(rect.top, vh - h - 6));
+  return { left: Math.round(l), top: Math.round(t), width: Math.round(w), height: Math.round(h) };
+}
+
+function getDefaultAiWinRect() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const width = Math.min(1140, Math.round(vw * 0.92));
+  const height = Math.min(780, Math.round(vh * 0.86));
+  return {
+    left: Math.max(8, Math.round((vw - width) / 2)),
+    top: Math.max(8, Math.round((vh - height) / 2)),
+    width,
+    height,
+  };
+}
+
+function applyAiWindowRect(rect, save = false) {
+  const dlg = $("#aiModalDialog");
+  if (!dlg) return;
+  const r = clampAiWinRect(rect);
+  state.ai.winRect = r;
+  if (!state.ai.maximized) {
+    dlg.style.left = `${r.left}px`;
+    dlg.style.top = `${r.top}px`;
+    dlg.style.width = `${r.width}px`;
+    dlg.style.height = `${r.height}px`;
+  }
+  if (save) {
+    try { localStorage.setItem(AI_LS_WIN_RECT, JSON.stringify(r)); } catch {}
+  }
+}
+
+function setAiMaximized(maxed) {
+  const dlg = $("#aiModalDialog");
+  const btn = $("#btnAiMaxToggle");
+  const ico = $("#aiMaxIcon");
+  state.ai.maximized = Boolean(maxed);
+  if (dlg) dlg.classList.toggle("is-maximized", state.ai.maximized);
+  if (!state.ai.maximized && state.ai.winRect) {
+    applyAiWindowRect(state.ai.winRect, false);
+  }
+  if (btn) {
+    const tip = I18N.t(state.ai.maximized ? "ai.restore" : "ai.maximize");
+    btn.title = tip;
+    btn.setAttribute("aria-label", tip);
+    btn.classList.toggle("is-active", state.ai.maximized);
+  }
+  if (ico) {
+    ico.innerHTML = state.ai.maximized
+      ? '<rect x="6" y="7" width="12" height="12" rx="1.5"/><path d="M9 7V5a1.5 1.5 0 0 1 1.5-1.5H18A1.5 1.5 0 0 1 19.5 5v7.5A1.5 1.5 0 0 1 18 14h-2"/>'
+      : '<rect x="4" y="4" width="16" height="16" rx="2"/>';
+  }
+  requestAnimationFrame(() => syncAiSbIndicator(true));
+}
+
+function initAiWindowGeometry() {
+  const dlg = $("#aiModalDialog");
+  const head = $("#aiModalHead");
+  if (!dlg) return;
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(AI_LS_WIN_RECT) || "null");
+    if (saved && saved.width && saved.height) state.ai.winRect = saved;
+  } catch {}
+  applyAiWindowRect(state.ai.winRect || getDefaultAiWinRect(), false);
+
+  // 拖拽标题栏移动窗口
+  if (head) {
+    head.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button, select, input")) return;
+      setAiMaximized(!state.ai.maximized);
+    });
+    head.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || state.ai.maximized) return;
+      if (e.target.closest("button, select, input")) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const rect = dlg.getBoundingClientRect();
+      const base = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+      dlg.classList.add("is-dragging");
+      document.body.classList.add("is-resizing-col");
+      try { head.setPointerCapture(e.pointerId); } catch {}
+      const onMove = (ev) => {
+        applyAiWindowRect(
+          {
+            left: base.left + (ev.clientX - startX),
+            top: base.top + (ev.clientY - startY),
+            width: base.width,
+            height: base.height,
+          },
+          false
+        );
+      };
+      const onUp = () => {
+        dlg.classList.remove("is-dragging");
+        document.body.classList.remove("is-resizing-col");
+        try { head.releasePointerCapture(e.pointerId); } catch {}
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (state.ai.winRect) applyAiWindowRect(state.ai.winRect, true);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+  }
+
+  // 8 方向自由缩放
+  $$(".ai-resize-handle").forEach((handle) => {
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || state.ai.maximized) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dir = handle.dataset.aiResize || "se";
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const rect = dlg.getBoundingClientRect();
+      const base = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+      const minW = Math.min(620, window.innerWidth - 16);
+      const minH = Math.min(440, window.innerHeight - 16);
+      dlg.classList.add("is-resizing");
+      document.body.classList.add("is-resizing-col");
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        let { left, top, width, height } = base;
+        if (dir.includes("e")) width = Math.max(minW, base.width + dx);
+        if (dir.includes("s")) height = Math.max(minH, base.height + dy);
+        if (dir.includes("w")) {
+          const nw = Math.max(minW, base.width - dx);
+          left = base.left + (base.width - nw);
+          width = nw;
+        }
+        if (dir.includes("n")) {
+          const nh = Math.max(minH, base.height - dy);
+          top = base.top + (base.height - nh);
+          height = nh;
+        }
+        applyAiWindowRect({ left, top, width, height }, false);
+      };
+      const onUp = () => {
+        dlg.classList.remove("is-resizing");
+        document.body.classList.remove("is-resizing-col");
+        try { handle.releasePointerCapture(e.pointerId); } catch {}
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (state.ai.winRect) applyAiWindowRect(state.ai.winRect, true);
+        requestAnimationFrame(() => syncAiSbIndicator(true));
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+  });
+
+  window.addEventListener("resize", () => {
+    if (!$("#aiModal")?.classList.contains("hidden") && !state.ai.maximized && state.ai.winRect) {
+      applyAiWindowRect(state.ai.winRect, false);
+    }
+    applyAiSidebarLayout();
+  });
+}
+
+/* ---- 8D. 左侧历史指令栏（嵌入/悬浮/调宽/筛选/高亮/删除/右键菜单） ---- */
+
+function isAiSbFloatingEffective() {
+  const dlg = $("#aiModalDialog");
+  const w = dlg ? dlg.clientWidth : window.innerWidth;
+  return state.ai.sidebarMode === "floating" || w < 780;
+}
+
+function applyAiSidebarLayout() {
+  const shell = $("#aiBodyShell");
+  const dlg = $("#aiModalDialog");
+  if (!shell || !dlg) return;
+  dlg.style.setProperty("--ai-sb-w", `${state.ai.sidebarWidth}px`);
+  const floating = isAiSbFloatingEffective();
+  shell.classList.toggle("ai-sb-hidden", !state.ai.sidebarOpen);
+  shell.classList.toggle("ai-sb-floating", floating);
+
+  const btnToggle = $("#btnAiToggleSidebar");
+  if (btnToggle) btnToggle.classList.toggle("is-active", state.ai.sidebarOpen);
+  const btnMode = $("#btnAiSbMode");
+  if (btnMode) {
+    const docked = state.ai.sidebarMode === "docked";
+    btnMode.classList.toggle("is-active", docked);
+    const tip = I18N.t(docked ? "ai.sidebarFloat" : "ai.sidebarDock");
+    btnMode.title = tip;
+    btnMode.setAttribute("aria-label", tip);
+  }
+  if (state.ai.sidebarOpen) {
+    requestAnimationFrame(() => syncAiSbIndicator(true));
+  }
+}
+
+function syncAiSbIndicator(instant = false) {
+  const listEl = $("#aiSbList");
+  const indEl = $("#aiSbIndicator");
+  if (!listEl || !indEl) return;
+  const active = listEl.querySelector(".ai-sb-item.is-selected");
+  if (!active) {
+    indEl.style.opacity = "0";
+    indEl.classList.remove("is-ready");
+    return;
+  }
+  const lr = listEl.getBoundingClientRect();
+  const ir = active.getBoundingClientRect();
+  const y = ir.top - lr.top + listEl.scrollTop + 5;
+  const h = Math.max(14, ir.height - 10);
+  if (instant) indEl.style.transition = "none";
+  indEl.style.transform = `translate3d(0, ${Math.round(y)}px, 0)`;
+  indEl.style.height = `${Math.round(h)}px`;
+  indEl.style.opacity = "1";
+  indEl.classList.add("is-ready");
+  if (instant) {
+    indEl.getBoundingClientRect();
+    indEl.style.transition = "";
+  }
+}
+
+function aiStripBrief(str) {
+  return String(str || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[#>*_`~|\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function aiHighlightKw(text, kw) {
+  const raw = String(text || "");
+  if (!kw) return escHtml(raw);
+  const escKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  try {
+    const re = new RegExp(`(${escKw})`, "gi");
+    return raw
+      .split(re)
+      .map((part, idx) => (idx % 2 === 1 ? `<mark class="ai-sb-hl">${escHtml(part)}</mark>` : escHtml(part)))
+      .join("");
+  } catch {
+    return escHtml(raw);
+  }
+}
+
+function aiMatchTimeFilter(isoStr, mode) {
+  if (!mode || mode === "all") return true;
+  const ts = Date.parse(isoStr || "");
+  if (!Number.isFinite(ts)) return true;
+  const now = Date.now();
+  if (mode === "today") {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return ts >= d.getTime();
+  }
+  if (mode === "24h") return ts >= now - 24 * 3600 * 1000;
+  if (mode === "7d") return ts >= now - 7 * 24 * 3600 * 1000;
+  if (mode === "30d") return ts >= now - 30 * 24 * 3600 * 1000;
+  return true;
+}
+
+function getAllAiHistoryTurns() {
+  const list = [];
+  const seen = new Set();
+  // 如果当前有运行中的实时轮次，优先置顶展示
+  if (state.ai.activeTurnObj) {
+    list.push(state.ai.activeTurnObj);
+    seen.add(state.ai.activeTurnObj.turn_id);
+  }
+  (state.ai.turns || []).forEach((t) => {
+    if (!seen.has(t.turn_id)) {
+      list.push(t);
+      seen.add(t.turn_id);
+    }
+  });
+  return list;
+}
+
+function collectFilteredAiTurns() {
+  const all = getAllAiHistoryTurns();
+  const kw = ($("#aiSbSearch")?.value || "").trim().toLowerCase();
+  const timeMode = $("#aiSbTimeFilter")?.value || "all";
+  const stMode = $("#aiSbStatusFilter")?.value || "all";
+  const filtered = all.filter((t) => {
+    if (!aiMatchTimeFilter(t.created_at, timeMode)) return false;
+    const st = t.status || "done";
+    if (stMode !== "all" && st !== stMode) return false;
+    if (!kw) return true;
+    const hay = `${t.prompt || ""} ${(t.steers || []).join(" ")} ${t.reply || ""}`.toLowerCase();
+    return hay.includes(kw);
+  });
+  return { items: filtered, total: all.length, kw };
+}
+
+function formatAiShortTime(isoStr) {
+  if (!isoStr) return "—";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr).slice(5, 16);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function renderAiHistorySidebar(instantIndicator = false) {
+  const listEl = $("#aiSbList");
+  const countEl = $("#aiSbCount");
+  if (!listEl) return;
+
+  const { items, total, kw } = collectFilteredAiTurns();
+  if (countEl) countEl.textContent = items.length === total ? String(total) : `${items.length}/${total}`;
+  const resetBtn = $("#btnAiSbReset");
+  if (resetBtn) {
+    const hasFilter = Boolean(
+      kw ||
+      ($("#aiSbTimeFilter")?.value || "all") !== "all" ||
+      ($("#aiSbStatusFilter")?.value || "all") !== "all"
+    );
+    resetBtn.classList.toggle("hidden", !hasFilter);
+  }
+
+  let ind = $("#aiSbIndicator");
+  listEl.innerHTML = "";
+  if (!ind) {
+    ind = document.createElement("div");
+    ind.id = "aiSbIndicator";
+    ind.className = "ai-sb-indicator";
+  }
+  listEl.appendChild(ind);
+
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "ai-sb-empty";
+    empty.textContent = I18N.t("ai.sidebarEmpty");
+    listEl.appendChild(empty);
+    syncAiSbIndicator(true);
+    updateAiResultNavButtons();
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  items.forEach((turn) => {
+    const isWorking = turn.status === "working";
+    const isSel = state.ai.selectedTurnId === turn.turn_id;
+    const card = document.createElement("div");
+    card.className = `ai-sb-item ${isSel ? "is-selected" : ""}`;
+    card.dataset.turnId = turn.turn_id;
+    card.setAttribute("role", "option");
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("aria-selected", String(isSel));
+
+    const steers = Array.isArray(turn.steers) ? turn.steers : [];
+    const steersHtml = steers.length
+      ? `<div class="ai-sb-steers">${steers
+          .map((s) => `<div class="ai-sb-steer" title="${escHtml(s)}"><span class="ai-steer-mark">↳</span>${aiHighlightKw(s, kw)}</div>`)
+          .join("")}</div>`
+      : "";
+
+    const hasHtml = Boolean(extractAiEmbeddedHtml(turn.reply || ""));
+    let badgeCls = "badge-muted";
+    let badgeTxt = hasHtml ? "HTML" : "MD";
+    if (isWorking) {
+      badgeCls = "badge-warn";
+      badgeTxt = I18N.t("ai.filterStatusWorking");
+    } else if (turn.status === "error") {
+      badgeCls = "badge-danger";
+      badgeTxt = I18N.t("ai.filterStatusError");
+    } else if (turn.status === "cancelled") {
+      badgeCls = "badge-warn";
+      badgeTxt = I18N.t("ai.filterStatusCancelled");
+    } else if (hasHtml) {
+      badgeCls = "badge-accent";
+    } else {
+      badgeCls = "badge-ok";
+    }
+
+    const delHtml = isWorking
+      ? ""
+      : `<button type="button" class="ai-sb-item-del" title="${escHtml(I18N.t("ai.sidebarDeleteItem"))}" aria-label="${escHtml(I18N.t("ai.sidebarDeleteItem"))}">` +
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>` +
+        `</button>`;
+
+    const brief = aiStripBrief(turn.reply || "") || (isWorking ? I18N.t("ai.thinking") : "—");
+    const toolsBadge = turn.tool_count ? `<span class="mono-muted">${turn.tool_count}T</span>` : "";
+
+    card.innerHTML =
+      `<div class="ai-sb-item-head"><div class="ai-sb-item-q">${aiHighlightKw(turn.prompt || "—", kw)}</div>${delHtml}</div>` +
+      steersHtml +
+      `<div class="ai-sb-item-ans">${aiHighlightKw(brief, kw)}</div>` +
+      `<div class="ai-sb-item-meta"><span>${escHtml(formatAiShortTime(turn.created_at))}</span><span>${toolsBadge} <span class="badge ${badgeCls}">${escHtml(badgeTxt)}</span></span></div>`;
+
+    card.querySelector(".ai-sb-item-del")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      confirmDeleteAiTurn(turn);
+    });
+    card.addEventListener("click", () => openAiHistoryTurn(turn));
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        openAiHistoryTurn(turn);
+      }
+    });
+    card.addEventListener("contextmenu", (ev) => openAiSbContextMenu(ev, turn));
+    frag.appendChild(card);
+  });
+
+  listEl.appendChild(frag);
+  updateAiResultNavButtons();
+  requestAnimationFrame(() => syncAiSbIndicator(instantIndicator));
+}
+
+let _aiCtxTargetTurn = null;
+
+function closeAiSbContextMenu() {
+  $("#aiSbContextMenu")?.classList.add("hidden");
+  _aiCtxTargetTurn = null;
+}
+
+function openAiSbContextMenu(e, turn = null) {
+  e.preventDefault();
+  e.stopPropagation();
+  const menu = $("#aiSbContextMenu");
+  if (!menu) return;
+  _aiCtxTargetTurn = turn;
+  const isWorking = Boolean(turn && turn.status === "working");
+  $("#aiCtxReuse")?.classList.toggle("hidden", !(turn && turn.prompt && turn.prompt !== "—"));
+  $("#aiCtxDeleteOne")?.classList.toggle("hidden", !(turn && !isWorking));
+
+  const { items, total } = collectFilteredAiTurns();
+  const deletable = items.filter((t) => t.status !== "working");
+  const showFiltered = deletable.length > 0 && items.length < total;
+  const delFBtn = $("#aiCtxDeleteFiltered");
+  const delFLbl = $("#aiCtxDeleteFilteredLabel");
+  if (delFBtn) delFBtn.classList.toggle("hidden", !showFiltered);
+  if (showFiltered && delFLbl) {
+    delFLbl.textContent = I18N.t("ai.sidebarDeleteFiltered", { n: deletable.length });
+  }
+
+  menu.classList.remove("hidden");
+  const mw = menu.offsetWidth || 168;
+  const mh = menu.offsetHeight || 110;
+  menu.style.left = `${Math.max(8, Math.min(e.clientX, window.innerWidth - mw - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(e.clientY, window.innerHeight - mh - 8))}px`;
+}
+
+function confirmDeleteAiTurn(turn) {
+  if (!turn || turn.status === "working") return;
+  const brief = String(turn.prompt || "—").slice(0, 42);
+  openConfirm(`${I18N.t("ai.confirmDeleteTurn")}\n「${brief}」`, async () => {
+    await deleteAiTurnsByIds([turn.turn_id]);
+  });
+}
+
+async function deleteAiTurnsByIds(turnIds) {
+  const ids = (turnIds || []).filter((id) => id && id !== state.ai.currentTurnId);
+  if (!ids.length) return;
+  try {
+    await aiApiFetch("/api/ai/turns/delete", {
+      method: "POST",
+      body: JSON.stringify({ turn_ids: ids, clear_all: false }),
+    });
+    const delSet = new Set(ids);
+    state.ai.turns = (state.ai.turns || []).filter((t) => !delSet.has(t.turn_id));
+    if (delSet.has(state.ai.selectedTurnId)) {
+      state.ai.selectedTurnId = null;
+      const fallback = state.ai.turns[0] || null;
+      if (fallback) {
+        state.ai.selectedTurnId = fallback.turn_id;
+        showTurnInResultPane(fallback, false);
+      } else {
+        state.ai.currentResult = null;
+        renderAiResultPane(null);
+      }
+    }
+    await refreshAiConfigAndSessions(true);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+function confirmClearAllAiHistory() {
+  openConfirm(I18N.t("ai.confirmClearHistory"), async () => {
+    try {
+      const keep = state.ai.currentTurnId ? [state.ai.currentTurnId] : [];
+      await aiApiFetch("/api/ai/turns/delete", {
+        method: "POST",
+        body: JSON.stringify({ clear_all: true, keep_turn_ids: keep }),
+      });
+      state.ai.selectedTurnId = state.ai.currentTurnId || null;
+      if (!state.ai.currentTurnId) {
+        state.ai.currentResult = null;
+        renderAiResultPane(null);
+      }
+      await refreshAiConfigAndSessions(true);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+}
+
+async function openAiHistoryTurn(turn) {
+  if (!turn) return;
+  state.ai.selectedTurnId = turn.turn_id;
+  if (turn.session_id && turn.session_id !== state.ai.currentSessionId && !state.ai.streaming) {
+    await loadAiSessionMessages(turn.session_id);
+  }
+  showTurnInResultPane(turn, state.ai.activeTab !== "split");
+  renderAiHistorySidebar(false);
+  if (isAiSbFloatingEffective()) {
+    state.ai.sidebarOpen = false;
+    applyAiSidebarLayout();
+  }
+}
+
+/* ---- 8E. 单行分页（日志 / 结果 / 分屏）与独立结果页 ---- */
+
+function switchAiTab(tab) {
+  const dlg = $("#aiModalDialog");
+  const canSplit = (dlg ? dlg.clientWidth : window.innerWidth) >= 820;
+  const next = tab === "split" ? (canSplit ? "split" : "result") : (tab === "result" ? "result" : "log");
+  state.ai.activeTab = next;
+  const isSplit = next === "split";
+  const isLog = next === "log";
+  const isRes = next === "result";
+
+  $("#aiStageBody")?.classList.toggle("is-split", isSplit);
+  $("#aiTabLog")?.classList.toggle("is-active", isLog);
+  $("#aiTabResult")?.classList.toggle("is-active", isRes);
+  $("#aiTabSplit")?.classList.toggle("is-active", isSplit);
+  $("#aiTabLog")?.setAttribute("aria-selected", String(isLog));
+  $("#aiTabResult")?.setAttribute("aria-selected", String(isRes));
+  $("#aiTabSplit")?.setAttribute("aria-selected", String(isSplit));
+
+  $("#aiPaneLog")?.classList.toggle("is-active", isLog || isSplit);
+  $("#aiPaneResult")?.classList.toggle("is-active", isRes || isSplit);
+
+  syncAiResultToolsVisibility();
+  if (isLog || isSplit) scrollAiFeedBottom();
+}
+
+function syncAiResultToolsVisibility() {
+  const tools = $("#aiResultTools");
+  if (!tools) return;
+  const visible = (state.ai.activeTab === "result" || state.ai.activeTab === "split") && Boolean(state.ai.currentResult);
+  tools.classList.toggle("hidden", !visible);
+  updateAiResultNavButtons();
+}
+
+function updateAiResultNavButtons() {
+  const prevBtn = $("#btnAiResPrev");
+  const nextBtn = $("#btnAiResNext");
+  if (!prevBtn || !nextBtn) return;
+  const { items } = collectFilteredAiTurns();
+  const idx = items.findIndex((t) => t.turn_id === state.ai.selectedTurnId);
+  prevBtn.disabled = items.length <= 1 || idx <= 0;
+  nextBtn.disabled = items.length <= 1 || idx < 0 || idx >= items.length - 1;
+}
+
+function stepAiResultTurn(delta) {
+  const { items } = collectFilteredAiTurns();
+  if (!items.length) return;
+  let idx = items.findIndex((t) => t.turn_id === state.ai.selectedTurnId);
+  if (idx < 0) idx = 0;
+  else idx += delta;
+  if (idx < 0 || idx >= items.length) return;
+  openAiHistoryTurn(items[idx]);
+}
+
+function updateAiTabBadges() {
+  const logPill = $("#aiBadgeLog");
+  if (logPill) {
+    if (state.ai.streaming && state.ai.activeTurnObj) {
+      const stCnt = (state.ai.activeTurnObj.steers || []).length;
+      const stepNo = state.ai.activeTurnObj.step || 1;
+      logPill.textContent = stCnt > 0 ? `#${stepNo} · +${stCnt}` : `#${stepNo}`;
+      logPill.classList.remove("hidden");
+    } else {
+      logPill.classList.add("hidden");
+    }
+  }
+  const resPill = $("#aiBadgeResult");
+  if (resPill) {
+    if (state.ai.currentResult) {
+      resPill.textContent = state.ai.currentResult.embeddedHtml ? "HTML" : "MD";
+      resPill.classList.remove("hidden");
+    } else {
+      resPill.classList.add("hidden");
+    }
+  }
+}
+
+function showTurnInResultPane(turn, autoSwitch = false) {
+  if (!turn) {
+    state.ai.currentResult = null;
+    renderAiResultPane(null);
+    return;
+  }
+  const embeddedHtml = extractAiEmbeddedHtml(turn.reply || "");
+  state.ai.currentResult = {
+    turnId: turn.turn_id,
+    title: (embeddedHtml && embeddedHtml.title) || turn.prompt || "AI Result",
+    prompt: turn.prompt || "—",
+    steers: Array.isArray(turn.steers) ? turn.steers : [],
+    text: turn.reply || "",
+    reasoning: turn.reasoning || "",
+    model: turn.model || "deepseek-chat",
+    toolCount: turn.tool_count || (turn.tools ? turn.tools.length : 0),
+    createdAt: turn.created_at || "",
+    draftProposal: turn.draft_proposal || null,
+    embeddedHtml,
+    showSource: false,
+  };
+  renderAiResultPane(state.ai.currentResult);
+  updateAiTabBadges();
+  if (autoSwitch && state.ai.activeTab !== "split") {
+    switchAiTab("result");
+  }
+}
+
+function renderAiResultPane(res, force = false) {
+  const vp = $("#aiResultViewport");
+  const tag = $("#aiResultTag");
+  const modeBtn = $("#btnAiResMode");
+  const openBtn = $("#btnAiResOpenExt");
+  if (!vp) return;
+
+  if (!res) {
+    vp.innerHTML = `<div class="ai-result-empty">${escHtml(I18N.t("ai.resEmpty"))}</div>`;
+    if (tag) tag.textContent = "—";
+    modeBtn?.classList.add("hidden");
+    openBtn?.classList.add("hidden");
+    syncAiResultToolsVisibility();
+    updateAiTabBadges();
+    return;
+  }
+
+  if (tag) {
+    tag.textContent = res.title || res.prompt || "—";
+    tag.title = res.title || res.prompt || "";
+  }
+  const hasHtml = Boolean(res.embeddedHtml);
+  if (modeBtn) {
+    modeBtn.classList.toggle("hidden", !hasHtml);
+    const tip = I18N.t(res.showSource ? "ai.resRender" : "ai.resSource");
+    modeBtn.title = tip;
+    modeBtn.setAttribute("aria-label", tip);
+  }
+  if (openBtn) openBtn.classList.toggle("hidden", !hasHtml);
+  syncAiResultToolsVisibility();
+  updateAiTabBadges();
+
+  vp.innerHTML = "";
+  if (hasHtml && !res.showSource) {
+    const iframe = document.createElement("iframe");
+    iframe.className = "ai-result-iframe";
+    iframe.setAttribute("sandbox", "allow-scripts allow-modals");
+    iframe.addEventListener("load", () => syncAiResultIframeTheme());
+    iframe.srcdoc = injectThemeIntoAiHtml(res.embeddedHtml.html);
+    vp.appendChild(iframe);
+    return;
+  }
+
+  const doc = document.createElement("div");
+  doc.className = "ai-result-doc";
+
+  const headCard = document.createElement("div");
+  headCard.className = "ai-result-header-card";
+  const steersHtml = (res.steers || []).length
+    ? `<div class="ai-sb-steers">${res.steers.map((s) => `<div class="ai-sb-steer"><span class="ai-steer-mark">↳</span>${escHtml(s)}</div>`).join("")}</div>`
+    : "";
+  headCard.innerHTML =
+    `<div class="ai-result-q">${escHtml(res.prompt)}</div>` +
+    steersHtml +
+    `<div class="ai-result-meta mono">` +
+      `<span>${escHtml(formatAiShortTime(res.createdAt))}</span>` +
+      `<span class="badge badge-muted">${escHtml(res.model)}</span>` +
+      (res.toolCount ? `<span class="badge badge-accent">${res.toolCount} tools</span>` : "") +
+    `</div>`;
+  doc.appendChild(headCard);
+
+  if (res.draftProposal && res.draftProposal.formula_string) {
+    const key = `dp_res_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    state.ai.draftRegistry[key] = {
+      code: res.draftProposal.formula_string,
+      operands: res.draftProposal.operands || null,
+    };
+    const dCard = document.createElement("div");
+    dCard.className = "ai-draft-card";
+    dCard.innerHTML =
+      `<span><strong>${escHtml(res.draftProposal.title || "AI 草稿")}</strong></span>` +
+      `<button type="button" class="btn btn-xs btn-primary" data-ai-apply-code="${key}">${escHtml(I18N.t("ai.applyToEditor"))}</button>`;
+    doc.appendChild(dCard);
+  }
+
+  const bodyCard = document.createElement("div");
+  bodyCard.className = "ai-result-card";
+  bodyCard.innerHTML = res.text
+    ? renderAiMarkdown(res.text)
+    : `<span class="mono-muted">—</span>`;
+  doc.appendChild(bodyCard);
+
+  vp.appendChild(doc);
+}
+
+/* ---- 8F. 指令排队（等候序列托盘）与运行中实时插入（Steer） ---- */
+
+function renderAiCommandQueue() {
+  const panel = $("#aiQueuePanel");
+  const countEl = $("#aiQueueCount");
+  const listEl = $("#aiQueueList");
+  if (!panel || !countEl || !listEl) return;
+
+  const items = state.ai.queue || [];
+  countEl.textContent = String(items.length);
+  panel.classList.toggle("hidden", items.length === 0);
+  panel.classList.toggle("is-collapsed", state.ai.queueCollapsed);
+  listEl.innerHTML = "";
+  if (!items.length) return;
+
+  let dragIdx = -1;
+  items.forEach((item, idx) => {
+    const row = document.createElement("div");
+    row.className = "ai-queue-item";
+    if (items.length > 1) {
+      row.draggable = true;
+      row.addEventListener("dragstart", (e) => {
+        dragIdx = idx;
+        row.classList.add("is-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(idx));
+        }
+      });
+      row.addEventListener("dragend", () => {
+        dragIdx = -1;
+        row.classList.remove("is-dragging");
+        listEl.querySelectorAll(".ai-queue-item").forEach((el) => {
+          el.classList.remove("drag-over-top", "drag-over-bottom");
+        });
+      });
+      row.addEventListener("dragover", (e) => {
+        if (dragIdx === -1 || dragIdx === idx) return;
+        e.preventDefault();
+        const rect = row.getBoundingClientRect();
+        const above = e.clientY - rect.top < rect.height / 2;
+        row.classList.toggle("drag-over-top", above);
+        row.classList.toggle("drag-over-bottom", !above);
+      });
+      row.addEventListener("dragleave", () => {
+        row.classList.remove("drag-over-top", "drag-over-bottom");
+      });
+      row.addEventListener("drop", (e) => {
+        if (dragIdx === -1 || dragIdx === idx) return;
+        e.preventDefault();
+        const rect = row.getBoundingClientRect();
+        const above = e.clientY - rect.top < rect.height / 2;
+        let target = above ? idx : idx + 1;
+        if (dragIdx < target) target -= 1;
+        moveAiQueuedCommand(dragIdx, target);
+      });
+    }
+
+    const main = document.createElement("div");
+    main.className = "ai-queue-main";
+    main.innerHTML =
+      `<span class="ai-queue-idx">${idx + 1}</span>` +
+      `<span class="badge badge-muted mono">${escHtml(item.model === "deepseek-reasoner" ? "R1" : "V3")}</span>` +
+      `<span class="ai-queue-text" title="${escHtml(item.text)}">${escHtml(item.text)}</span>`;
+
+    const acts = document.createElement("div");
+    acts.className = "ai-queue-actions";
+
+    if (items.length > 1) {
+      const btnUp = document.createElement("button");
+      btnUp.type = "button";
+      btnUp.className = "ai-queue-btn";
+      btnUp.disabled = idx === 0;
+      btnUp.title = I18N.t("ai.queueMoveUp");
+      btnUp.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>';
+      btnUp.addEventListener("click", () => moveAiQueuedCommand(idx, idx - 1));
+
+      const btnDown = document.createElement("button");
+      btnDown.type = "button";
+      btnDown.className = "ai-queue-btn";
+      btnDown.disabled = idx === items.length - 1;
+      btnDown.title = I18N.t("ai.queueMoveDown");
+      btnDown.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>';
+      btnDown.addEventListener("click", () => moveAiQueuedCommand(idx, idx + 1));
+
+      acts.appendChild(btnUp);
+      acts.appendChild(btnDown);
+    }
+
+    // 显式「插入当前」按钮（实时 steer 注入正在执行的任务）
+    const btnInject = document.createElement("button");
+    btnInject.type = "button";
+    btnInject.className = "ai-queue-btn is-inject";
+    btnInject.title = I18N.t("ai.queueInject");
+    btnInject.innerHTML =
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>` +
+      `<span>${escHtml(I18N.t("ai.queueInjectShort"))}</span>`;
+    btnInject.addEventListener("click", () => injectAiQueuedCommand(item.id));
+    acts.appendChild(btnInject);
+
+    // 撤回编辑
+    const btnEdit = document.createElement("button");
+    btnEdit.type = "button";
+    btnEdit.className = "ai-queue-btn";
+    btnEdit.title = I18N.t("ai.queueEdit");
+    btnEdit.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+    btnEdit.addEventListener("click", () => recallAiQueuedCommand(item.id));
+    acts.appendChild(btnEdit);
+
+    // 删除该排队指令
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "ai-queue-btn is-del";
+    btnDel.title = I18N.t("ai.queueDelete");
+    btnDel.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+    btnDel.addEventListener("click", () => removeAiQueuedCommand(item.id));
+    acts.appendChild(btnDel);
+
+    row.appendChild(main);
+    row.appendChild(acts);
+    listEl.appendChild(row);
+  });
+}
+
+function enqueueAiCommand(text, model) {
+  state.ai.queue.push({
+    id: `aq_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+    text,
+    model: model || $("#aiModelSelect")?.value || "deepseek-chat",
+    createdAt: Date.now(),
+  });
+  state.ai.queueCollapsed = false;
+  renderAiCommandQueue();
+  toast(I18N.t("ai.enqueueTip"), "info");
+}
+
+function moveAiQueuedCommand(fromIdx, toIdx) {
+  const q = state.ai.queue;
+  if (fromIdx < 0 || fromIdx >= q.length || toIdx < 0 || toIdx >= q.length || fromIdx === toIdx) return;
+  const [moved] = q.splice(fromIdx, 1);
+  q.splice(toIdx, 0, moved);
+  renderAiCommandQueue();
+}
+
+function removeAiQueuedCommand(queueId) {
+  const idx = state.ai.queue.findIndex((x) => x.id === queueId);
+  if (idx === -1) return;
+  state.ai.queue.splice(idx, 1);
+  renderAiCommandQueue();
+}
+
+function recallAiQueuedCommand(queueId) {
+  const idx = state.ai.queue.findIndex((x) => x.id === queueId);
+  if (idx === -1) return;
+  const [item] = state.ai.queue.splice(idx, 1);
+  renderAiCommandQueue();
+  const inp = $("#aiPromptInput");
+  if (inp) {
+    const cur = inp.value.trim();
+    inp.value = cur ? `${item.text}\n${cur}` : item.text;
+    autoResizeAiInput();
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+  }
+}
+
+async function injectAiQueuedCommand(queueId) {
+  const idx = state.ai.queue.findIndex((x) => x.id === queueId);
+  if (idx === -1) return;
+  const [item] = state.ai.queue.splice(idx, 1);
+  renderAiCommandQueue();
+
+  // 若当前没有运行中任务，直接转为新指令立即发送
+  if (!state.ai.streaming || !state.ai.currentRunId) {
+    await sendAiPrompt(item.text, { fromQueue: true, model: item.model });
+    return;
+  }
+
+  const activeTurn = state.ai.activeTurnObj;
+  const liveDom = state.ai._liveTurnDom;
+  let steerRowEl = null;
+  if (activeTurn) {
+    if (!Array.isArray(activeTurn.steers)) activeTurn.steers = [];
+    activeTurn.steers.push(item.text);
+    renderAiHistorySidebar(false);
+  }
+  if (liveDom && liveDom.steerBox) {
+    liveDom.steerBox.classList.remove("hidden");
+    steerRowEl = document.createElement("div");
+    steerRowEl.className = "ai-steer-row";
+    steerRowEl.innerHTML =
+      `<span class="ai-steer-text" title="${escHtml(item.text)}"><span class="ai-steer-mark">↳</span>${escHtml(item.text)}</span>` +
+      `<span class="badge badge-warn" data-steer-st>${escHtml(I18N.t("ai.steerSending"))}</span>`;
+    liveDom.steerBox.appendChild(steerRowEl);
+    scrollAiFeedBottom();
+  }
+
+  try {
+    const res = await aiApiFetch(`/api/ai/runs/${encodeURIComponent(state.ai.currentRunId)}/steer`, {
+      method: "POST",
+      body: JSON.stringify({ text: item.text }),
+    });
+    if (res && res.injected) {
+      const badge = steerRowEl?.querySelector("[data-steer-st]");
+      if (badge) {
+        badge.className = "badge badge-ok";
+        badge.textContent = I18N.t("ai.steerApplied");
+      }
+      updateAiTabBadges();
+      return;
+    }
+    // 原任务恰好已先结束：撤销刚挂到旧卡片的条并作为新指令发出
+    steerRowEl?.remove();
+    if (activeTurn && Array.isArray(activeTurn.steers)) {
+      const i = activeTurn.steers.lastIndexOf(item.text);
+      if (i >= 0) activeTurn.steers.splice(i, 1);
+    }
+    if (state.ai.streaming) enqueueAiCommand(item.text, item.model);
+    else await sendAiPrompt(item.text, { fromQueue: true, model: item.model });
+  } catch (err) {
+    toast(err.message, "error");
+    steerRowEl?.remove();
+  }
+}
+
+function flushNextAiQueuedCommand() {
+  if (!state.ai.queue.length || state.ai.streaming) return;
+  setTimeout(() => {
+    if (!state.ai.queue.length || state.ai.streaming) return;
+    const next = state.ai.queue.shift();
+    renderAiCommandQueue();
+    if (next) sendAiPrompt(next.text, { fromQueue: true, model: next.model });
+  }, 120);
+}
+
+/* ---- 8G. 输入框历史指令键盘上下翻阅（↑/↓） ---- */
+
+const _aiInputHist = { index: -1, draft: "", snapshot: [] };
+
+function resetAiInputHistCursor() {
+  _aiInputHist.index = -1;
+  _aiInputHist.draft = "";
+  _aiInputHist.snapshot = [];
+}
+
+function autoResizeAiInput() {
+  const el = $("#aiPromptInput");
+  if (!el) return;
+  el.style.height = "36px";
+  el.style.height = `${Math.min(120, Math.max(36, el.scrollHeight))}px`;
+}
+
+function getAiSentPromptHistory() {
+  const arr = [];
+  const all = getAllAiHistoryTurns().slice().reverse();
+  all.forEach((t) => {
+    const p = String(t.prompt || "").trim();
+    if (p && p !== "—" && (arr.length === 0 || arr[arr.length - 1] !== p)) {
+      arr.push(p);
+    }
+  });
+  return arr;
+}
+
+/* ---- 8H. 对话流、会话管理与 SSE 消费 ---- */
+
+function updateAiScrollBottomBtn() {
+  const feed = $("#aiMessages");
+  const btn = $("#btnAiScrollBottom");
+  if (!feed || !btn) return;
+  const dist = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+  btn.classList.toggle("hidden", dist <= 120);
+}
+
+function scrollAiFeedBottom(smooth = false) {
+  const feed = $("#aiMessages");
+  if (!feed) return;
+  if (smooth && feed.scrollTo) feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+  else feed.scrollTop = feed.scrollHeight;
+  updateAiScrollBottomBtn();
+}
+
 async function openAiModal() {
   $("#aiModal")?.classList.remove("hidden");
+  updateAiClientIdPill();
+  applyAiWindowRect(state.ai.winRect || getDefaultAiWinRect(), false);
+  applyAiSidebarLayout();
   applyReadonlyGuards();
   updateAiContextBadge();
   await refreshAiConfigAndSessions();
@@ -7299,6 +8614,7 @@ async function openAiModal() {
 }
 
 function closeAiModal() {
+  closeAiSbContextMenu();
   $("#aiModal")?.classList.add("hidden");
 }
 
@@ -7327,23 +8643,36 @@ function renderAiConfigUi(cfg) {
   }
 }
 
-async function refreshAiConfigAndSessions() {
+async function refreshAiConfigAndSessions(preserveResult = false) {
   try {
-    const [cfg, sessRes] = await Promise.all([
-      apiFetch("/api/ai/config"),
-      apiFetch("/api/ai/sessions?limit=40"),
+    const [cfg, sessRes, turnsRes] = await Promise.all([
+      aiApiFetch("/api/ai/config"),
+      aiApiFetch("/api/ai/sessions?limit=40"),
+      aiApiFetch("/api/ai/turns?limit=150"),
     ]);
     renderAiConfigUi(cfg);
     state.ai.sessions = sessRes.items || [];
+    state.ai.turns = turnsRes.items || [];
     renderAiSessionSelect();
-    if (state.ai.currentSessionId && state.ai.sessions.some((s) => s.session_id === state.ai.currentSessionId)) {
-      await loadAiSessionMessages(state.ai.currentSessionId);
-    } else if (state.ai.sessions.length) {
-      await loadAiSessionMessages(state.ai.sessions[0].session_id);
-    } else {
-      state.ai.currentSessionId = null;
-      renderAiMessagesList([]);
+
+    if (!state.ai.streaming) {
+      if (state.ai.currentSessionId && state.ai.sessions.some((s) => s.session_id === state.ai.currentSessionId)) {
+        await loadAiSessionMessages(state.ai.currentSessionId);
+      } else if (state.ai.sessions.length) {
+        await loadAiSessionMessages(state.ai.sessions[0].session_id);
+      } else {
+        state.ai.currentSessionId = null;
+        renderAiMessagesList([]);
+      }
     }
+
+    if (!preserveResult && !state.ai.currentResult && state.ai.turns.length) {
+      state.ai.selectedTurnId = state.ai.turns[0].turn_id;
+      showTurnInResultPane(state.ai.turns[0], false);
+    }
+    renderAiHistorySidebar(true);
+    renderAiCommandQueue();
+    updateAiTabBadges();
   } catch (err) {
     toast(err.message, "error");
   }
@@ -7371,6 +8700,7 @@ async function createNewAiSession() {
   renderAiMessagesList([]);
   const sel = $("#aiSessionSelect");
   if (sel) sel.value = "";
+  switchAiTab("log");
   $("#aiPromptInput")?.focus();
 }
 
@@ -7379,7 +8709,7 @@ function deleteCurrentAiSession() {
   if (!sid) return;
   openConfirm(I18N.t("ai.confirmDeleteSession"), async () => {
     try {
-      await apiFetch(`/api/ai/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" });
+      await aiApiFetch(`/api/ai/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" });
       state.ai.currentSessionId = null;
       await refreshAiConfigAndSessions();
     } catch (err) {
@@ -7395,8 +8725,10 @@ async function loadAiSessionMessages(sessionId) {
     return;
   }
   state.ai.currentSessionId = sessionId;
+  const sel = $("#aiSessionSelect");
+  if (sel) sel.value = sessionId;
   try {
-    const res = await apiFetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}/messages`);
+    const res = await aiApiFetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}/messages`);
     renderAiMessagesList(res.items || []);
   } catch (err) {
     toast(err.message, "error");
@@ -7413,18 +8745,41 @@ function renderAiMessagesList(items) {
   }
   let curAssistantEl = null;
   let curStepsEl = null;
+  let curSteerBox = null;
+  let lastTurnId = "";
+
   items.forEach((m) => {
-    if (m.role === "user") {
+    const meta = m.meta || {};
+    const isSteer = Boolean(meta.is_steer);
+    if (m.role === "user" && !isSteer) {
       curAssistantEl = null;
       curStepsEl = null;
+      curSteerBox = null;
+      lastTurnId = m.turn_id || "";
       const div = document.createElement("div");
       div.className = "ai-msg ai-msg-user";
+      if (lastTurnId) div.dataset.turnId = lastTurnId;
       div.innerHTML = `<div class="ai-bubble">${escHtml(m.content).replace(/\n/g, "<br/>")}</div>`;
       box.appendChild(div);
+    } else if (m.role === "user" && isSteer) {
+      if (curAssistantEl) {
+        if (!curSteerBox) {
+          curSteerBox = document.createElement("div");
+          curSteerBox.className = "ai-steer-box";
+          curAssistantEl.insertBefore(curSteerBox, curStepsEl ? curStepsEl.nextSibling : curAssistantEl.firstChild);
+        }
+        const sr = document.createElement("div");
+        sr.className = "ai-steer-row";
+        sr.innerHTML =
+          `<span class="ai-steer-text" title="${escHtml(m.content)}"><span class="ai-steer-mark">↳</span>${escHtml(m.content)}</span>` +
+          `<span class="badge badge-ok">${escHtml(I18N.t("ai.steerDone"))}</span>`;
+        curSteerBox.appendChild(sr);
+      }
     } else if (m.role === "assistant") {
       if (!curAssistantEl) {
         curAssistantEl = document.createElement("div");
         curAssistantEl.className = "ai-msg ai-msg-assistant";
+        if (m.turn_id || lastTurnId) curAssistantEl.dataset.turnId = m.turn_id || lastTurnId;
         curStepsEl = document.createElement("div");
         curStepsEl.className = "ai-tool-steps";
         curAssistantEl.appendChild(curStepsEl);
@@ -7441,9 +8796,30 @@ function renderAiMessagesList(items) {
         b.className = "ai-bubble";
         b.innerHTML = renderAiMarkdown(m.content);
         curAssistantEl.appendChild(b);
+
+        const tid = m.turn_id || lastTurnId;
+        const acts = document.createElement("div");
+        acts.className = "ai-msg-actions";
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "ai-msg-act";
+        copyBtn.textContent = I18N.t("ai.resCopy");
+        copyBtn.addEventListener("click", () => aiCopyText(m.content, copyBtn));
+        acts.appendChild(copyBtn);
+        if (tid) {
+          const viewBtn = document.createElement("button");
+          viewBtn.type = "button";
+          viewBtn.className = "ai-msg-act";
+          viewBtn.textContent = I18N.t("ai.viewResult");
+          viewBtn.addEventListener("click", () => {
+            const matched = getAllAiHistoryTurns().find((t) => t.turn_id === tid);
+            if (matched) openAiHistoryTurn(matched);
+          });
+          acts.appendChild(viewBtn);
+        }
+        curAssistantEl.appendChild(acts);
       }
     } else if (m.role === "tool" && curStepsEl) {
-      const meta = m.meta || {};
       const rm = aiRiskMeta(meta.risk_level || "read");
       const stCls =
         meta.status === "ok"
@@ -7465,7 +8841,7 @@ function renderAiMessagesList(items) {
       curStepsEl.appendChild(det);
     }
   });
-  box.scrollTop = box.scrollHeight;
+  scrollAiFeedBottom();
 }
 
 async function saveAiConfig() {
@@ -7474,7 +8850,7 @@ async function saveAiConfig() {
     return;
   }
   try {
-    const res = await apiFetch("/api/ai/config", {
+    const res = await aiApiFetch("/api/ai/config", {
       method: "PUT",
       body: JSON.stringify({
         api_key: ($("#aiApiKeyInput")?.value || "").trim(),
@@ -7499,10 +8875,13 @@ async function testAiConnection() {
   const btn = $("#btnAiTestConn");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = I18N.t("ai.testing");
+    btn.classList.add("is-busy");
+    const testingTip = I18N.t("ai.testing");
+    btn.title = testingTip;
+    btn.setAttribute("aria-label", testingTip);
   }
   try {
-    const res = await apiFetch("/api/ai/test", {
+    const res = await aiApiFetch("/api/ai/test", {
       method: "POST",
       body: JSON.stringify({
         api_key: ($("#aiApiKeyInput")?.value || "").trim(),
@@ -7516,15 +8895,19 @@ async function testAiConnection() {
   } finally {
     if (btn) {
       btn.disabled = !canEdit();
-      btn.textContent = I18N.t("ai.testConn");
+      btn.classList.remove("is-busy");
+      const connTip = I18N.t("ai.testConn");
+      btn.title = connTip;
+      btn.setAttribute("aria-label", connTip);
     }
   }
 }
 
 function setAiStreamingUi(streaming) {
   state.ai.streaming = streaming;
-  $("#btnAiSend")?.classList.toggle("hidden", streaming);
+  // 运行中仍保留发送按钮以便继续向等候序列排队，同时显示停止按钮中止当前执行
   $("#btnAiStop")?.classList.toggle("hidden", !streaming);
+  updateAiTabBadges();
 }
 
 function stopAiStreaming() {
@@ -7532,18 +8915,24 @@ function stopAiStreaming() {
     state.ai.abortCtrl.abort();
     state.ai.abortCtrl = null;
   }
+  if (state.ai.activeTurnObj) {
+    state.ai.activeTurnObj.status = "cancelled";
+  }
   setAiStreamingUi(false);
 }
 
-function createAssistantTurnContainer() {
+function createAssistantTurnContainer(turnId = "") {
   const box = $("#aiMessages");
   const empty = box.querySelector(".diff-empty");
   if (empty) empty.remove();
 
   const wrap = document.createElement("div");
   wrap.className = "ai-msg ai-msg-assistant";
+  if (turnId) wrap.dataset.turnId = turnId;
   const stepsEl = document.createElement("div");
   stepsEl.className = "ai-tool-steps";
+  const steerBox = document.createElement("div");
+  steerBox.className = "ai-steer-box hidden";
   const reasonEl = document.createElement("details");
   reasonEl.className = "ai-reasoning hidden";
   reasonEl.innerHTML = `<summary>${escHtml(I18N.t("ai.reasoningTitle"))}</summary><div class="ai-reasoning-body"></div>`;
@@ -7551,19 +8940,22 @@ function createAssistantTurnContainer() {
   bubbleEl.className = "ai-bubble";
   bubbleEl.innerHTML = `<span class="mono-muted">${escHtml(I18N.t("ai.thinking"))}</span>`;
   wrap.appendChild(stepsEl);
+  wrap.appendChild(steerBox);
   wrap.appendChild(reasonEl);
   wrap.appendChild(bubbleEl);
   box.appendChild(wrap);
-  box.scrollTop = box.scrollHeight;
+  scrollAiFeedBottom();
   return {
     wrap,
     stepsEl,
+    steerBox,
     reasonEl,
     reasonBody: reasonEl.querySelector(".ai-reasoning-body"),
     bubbleEl,
     contentAcc: "",
     reasonAcc: "",
     toolCards: {},
+    draftProposal: null,
   };
 }
 
@@ -7585,7 +8977,6 @@ async function applyAiRefreshScope(scope) {
 }
 
 async function consumeAiSseResponse(response, turn) {
-  const box = $("#aiMessages");
   if (!response.ok) {
     let msg = `HTTP ${response.status}`;
     try {
@@ -7593,6 +8984,7 @@ async function consumeAiSseResponse(response, turn) {
       msg = errData.detail || msg;
     } catch {}
     turn.bubbleEl.innerHTML = `<span class="text-danger">${escHtml(msg)}</span>`;
+    if (state.ai.activeTurnObj) state.ai.activeTurnObj.status = "error";
     return;
   }
 
@@ -7602,8 +8994,29 @@ async function consumeAiSseResponse(response, turn) {
 
   const handleEvent = (ev) => {
     if (!ev || !ev.type) return;
-    if (ev.type === "session" && ev.session_id) {
-      state.ai.currentSessionId = ev.session_id;
+    if (ev.type === "session") {
+      if (ev.session_id) state.ai.currentSessionId = ev.session_id;
+      if (ev.run_id) state.ai.currentRunId = ev.run_id;
+      if (ev.turn_id) {
+        state.ai.currentTurnId = ev.turn_id;
+        turn.wrap.dataset.turnId = ev.turn_id;
+        if (state.ai.activeTurnObj) {
+          state.ai.activeTurnObj.turn_id = ev.turn_id;
+          state.ai.activeTurnObj.session_id = ev.session_id || state.ai.currentSessionId;
+          state.ai.selectedTurnId = ev.turn_id;
+        }
+      }
+      renderAiHistorySidebar(false);
+    } else if (ev.type === "step") {
+      if (state.ai.activeTurnObj) {
+        state.ai.activeTurnObj.step = ev.step || 1;
+        updateAiTabBadges();
+      }
+    } else if (ev.type === "steer_applied") {
+      turn.steerBox.querySelectorAll("[data-steer-st]").forEach((el) => {
+        el.className = "badge badge-ok";
+        el.textContent = I18N.t("ai.steerDone");
+      });
     } else if (ev.type === "reasoning_delta") {
       turn.reasonEl.classList.remove("hidden");
       turn.reasonAcc += ev.delta || "";
@@ -7611,6 +9024,7 @@ async function consumeAiSseResponse(response, turn) {
     } else if (ev.type === "content_delta") {
       turn.contentAcc += ev.delta || "";
       turn.bubbleEl.innerHTML = renderAiMarkdown(turn.contentAcc);
+      if (state.ai.activeTurnObj) state.ai.activeTurnObj.reply = turn.contentAcc;
     } else if (ev.type === "tool_start") {
       const rm = aiRiskMeta(ev.risk_level || "read");
       const det = document.createElement("details");
@@ -7619,7 +9033,7 @@ async function consumeAiSseResponse(response, turn) {
         <summary>
           <span class="badge ${rm.cls}">${escHtml(rm.label)}</span>
           <span class="ai-tool-name mono">${escHtml(ev.name)}</span>
-          <span class="badge badge-idle" data-tool-st>${escHtml(I18N.t("ai.toolRunning"))}</span>
+          <span class="badge badge-muted" data-tool-st>${escHtml(I18N.t("ai.toolRunning"))}</span>
           <span class="ai-tool-meta mono" data-tool-ms></span>
         </summary>
         <div class="ai-tool-body">${escHtml(JSON.stringify(ev.arguments || {}, null, 2))}</div>
@@ -7663,7 +9077,12 @@ async function consumeAiSseResponse(response, turn) {
       if (bodyEl) {
         bodyEl.textContent = JSON.stringify(ev.result ?? { summary: ev.summary }, null, 2);
       }
+      if (state.ai.activeTurnObj) {
+        state.ai.activeTurnObj.tool_count = (state.ai.activeTurnObj.tool_count || 0) + 1;
+      }
       if (ev.draft_proposal && ev.draft_proposal.formula_string) {
+        turn.draftProposal = ev.draft_proposal;
+        if (state.ai.activeTurnObj) state.ai.activeTurnObj.draft_proposal = ev.draft_proposal;
         const key = `dp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         state.ai.draftRegistry[key] = {
           code: ev.draft_proposal.formula_string,
@@ -7702,8 +9121,16 @@ async function consumeAiSseResponse(response, turn) {
       applyAiRefreshScope(ev.scope);
     } else if (ev.type === "error") {
       turn.bubbleEl.innerHTML = `<span class="text-danger">${escHtml(ev.message || "Error")}</span>`;
+      if (state.ai.activeTurnObj) state.ai.activeTurnObj.status = "error";
+    } else if (ev.type === "done") {
+      if (state.ai.activeTurnObj) {
+        state.ai.activeTurnObj.status = "done";
+        state.ai.activeTurnObj.reply = turn.contentAcc;
+        state.ai.activeTurnObj.reasoning = turn.reasonAcc;
+        showTurnInResultPane(state.ai.activeTurnObj, false);
+      }
     }
-    box.scrollTop = box.scrollHeight;
+    scrollAiFeedBottom();
   };
 
   while (true) {
@@ -7725,22 +9152,63 @@ async function consumeAiSseResponse(response, turn) {
   }
 }
 
-async function sendAiPrompt(overrideText = null) {
-  if (state.ai.streaming) return;
+async function sendAiPrompt(overrideText = null, options = null) {
   const inp = $("#aiPromptInput");
+  const fromQueue = Boolean(options && options.fromQueue);
   const text = (overrideText !== null ? overrideText : inp?.value || "").trim();
   if (!text) return;
-  if (overrideText === null && inp) inp.value = "";
+
+  const model = (options && options.model) || $("#aiModelSelect")?.value || "deepseek-chat";
+
+  // 若当前已有指令正在执行，自动排入等候序列（不强行并发覆盖），并清空输入框
+  if (!fromQueue && state.ai.streaming) {
+    enqueueAiCommand(text, model);
+    if (overrideText === null && inp) {
+      inp.value = "";
+      autoResizeAiInput();
+      resetAiInputHistCursor();
+    }
+    return;
+  }
+
+  if (overrideText === null && inp) {
+    inp.value = "";
+    autoResizeAiInput();
+    resetAiInputHistCursor();
+  }
+
+  if (state.ai.activeTab === "result") switchAiTab("log");
+
+  const tempTurnId = `turn_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 6)}`;
+  state.ai.currentTurnId = tempTurnId;
+  state.ai.selectedTurnId = tempTurnId;
+  state.ai.activeTurnObj = {
+    turn_id: tempTurnId,
+    session_id: state.ai.currentSessionId || "",
+    model,
+    prompt: text,
+    steers: [],
+    reply: "",
+    reasoning: "",
+    tool_count: 0,
+    draft_proposal: null,
+    status: "working",
+    step: 1,
+    created_at: new Date().toISOString(),
+  };
+  renderAiHistorySidebar(false);
 
   const box = $("#aiMessages");
   const empty = box.querySelector(".diff-empty");
   if (empty) empty.remove();
   const userDiv = document.createElement("div");
   userDiv.className = "ai-msg ai-msg-user";
+  userDiv.dataset.turnId = tempTurnId;
   userDiv.innerHTML = `<div class="ai-bubble">${escHtml(text).replace(/\n/g, "<br/>")}</div>`;
   box.appendChild(userDiv);
 
-  const turn = createAssistantTurnContainer();
+  const turn = createAssistantTurnContainer(tempTurnId);
+  state.ai._liveTurnDom = turn;
   const ctrl = new AbortController();
   state.ai.abortCtrl = ctrl;
   setAiStreamingUi(true);
@@ -7748,26 +9216,53 @@ async function sendAiPrompt(overrideText = null) {
   try {
     const resp = await fetch("/api/ai/chat/stream", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-AI-Client-Id": getAiClientId(),
+      },
       signal: ctrl.signal,
       body: JSON.stringify({
         message: text,
         session_id: state.ai.currentSessionId,
-        model: $("#aiModelSelect")?.value || "deepseek-chat",
+        turn_id: tempTurnId,
+        model,
         ui_context: collectAiUiContext(),
       }),
     });
     await consumeAiSseResponse(resp, turn);
-    const sessRes = await apiFetch("/api/ai/sessions?limit=40");
-    state.ai.sessions = sessRes.items || [];
-    renderAiSessionSelect();
   } catch (err) {
-    if (err.name !== "AbortError") {
+    if (err.name === "AbortError") {
+      if (state.ai.activeTurnObj) state.ai.activeTurnObj.status = "cancelled";
+    } else {
       turn.bubbleEl.innerHTML = `<span class="text-danger">${escHtml(err.message)}</span>`;
+      if (state.ai.activeTurnObj) state.ai.activeTurnObj.status = "error";
     }
   } finally {
+    const finishedTurn = state.ai.activeTurnObj;
     state.ai.abortCtrl = null;
+    state.ai.currentRunId = null;
+    state.ai.currentTurnId = null;
+    state.ai.activeTurnObj = null;
+    state.ai._liveTurnDom = null;
     setAiStreamingUi(false);
+
+    try {
+      const [sessRes, turnsRes] = await Promise.all([
+        aiApiFetch("/api/ai/sessions?limit=40"),
+        aiApiFetch("/api/ai/turns?limit=150"),
+      ]);
+      state.ai.sessions = sessRes.items || [];
+      state.ai.turns = turnsRes.items || [];
+      renderAiSessionSelect();
+      renderAiHistorySidebar(true);
+      if (finishedTurn && finishedTurn.status === "done" && finishedTurn.reply) {
+        const persisted = state.ai.turns.find((t) => t.turn_id === finishedTurn.turn_id) || finishedTurn;
+        state.ai.selectedTurnId = persisted.turn_id;
+        showTurnInResultPane(persisted, state.ai.queue.length === 0 && state.ai.activeTab !== "split");
+      }
+    } catch {}
+
+    flushNextAiQueuedCommand();
   }
 }
 
@@ -7776,14 +9271,18 @@ async function resolveAiApproval(approvalId, approved, cardEl) {
   if (cardEl) {
     cardEl.querySelectorAll("button").forEach((b) => (b.disabled = true));
   }
-  const turn = createAssistantTurnContainer();
+  const turn = createAssistantTurnContainer(state.ai.selectedTurnId || "");
+  state.ai._liveTurnDom = turn;
   const ctrl = new AbortController();
   state.ai.abortCtrl = ctrl;
   setAiStreamingUi(true);
   try {
     const resp = await fetch(`/api/ai/approvals/${encodeURIComponent(approvalId)}/resolve`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-AI-Client-Id": getAiClientId(),
+      },
       signal: ctrl.signal,
       body: JSON.stringify({ approved }),
     });
@@ -7794,7 +9293,11 @@ async function resolveAiApproval(approvalId, approved, cardEl) {
     }
   } finally {
     state.ai.abortCtrl = null;
+    state.ai.currentRunId = null;
+    state.ai._liveTurnDom = null;
     setAiStreamingUi(false);
+    await refreshAiConfigAndSessions(true);
+    flushNextAiQueuedCommand();
   }
 }
 
@@ -7813,12 +9316,478 @@ function triggerAiQuickTask(kind) {
   if (!q) return;
   if (!state.ai.config?.has_api_key) {
     const inp = $("#aiPromptInput");
-    if (inp) inp.value = q;
+    if (inp) {
+      inp.value = q;
+      autoResizeAiInput();
+    }
     $("#aiSettingsPanel")?.classList.remove("hidden");
     toast(I18N.t("ai.noKeyWarn"), "warn");
     return;
   }
   sendAiPrompt(q);
+}
+
+/* ---- 8I. 统一初始化 AI 控制台事件绑定 ---- */
+
+function initAiConsoleUi() {
+  // 恢复侧栏与分屏偏好
+  const savedSbOpen = localStorage.getItem(AI_LS_SB_OPEN);
+  state.ai.sidebarOpen = savedSbOpen === null ? true : savedSbOpen === "1";
+  state.ai.sidebarMode = localStorage.getItem(AI_LS_SB_MODE) === "floating" ? "floating" : "docked";
+  const savedSbW = parseInt(localStorage.getItem(AI_LS_SB_W) || "", 10);
+  if (Number.isFinite(savedSbW) && savedSbW >= 180 && savedSbW <= 380) state.ai.sidebarWidth = savedSbW;
+  const savedSplit = parseFloat(localStorage.getItem(AI_LS_SPLIT_W) || "");
+  if (Number.isFinite(savedSplit) && savedSplit >= 25 && savedSplit <= 70) {
+    $("#aiModalDialog")?.style.setProperty("--ai-split-log-w", `${savedSplit}%`);
+  }
+
+  initAiWindowGeometry();
+  updateAiClientIdPill();
+
+  // 顶栏按钮
+  $("#btnOpenAi")?.addEventListener("click", openAiModal);
+  $("#btnCloseAi")?.addEventListener("click", closeAiModal);
+  $("#btnAiMaxToggle")?.addEventListener("click", () => setAiMaximized(!state.ai.maximized));
+  $("#btnAiClientId")?.addEventListener("click", () => {
+    openConfirm(`${I18N.t("ai.clientIdTip")}\n${getAiClientId()}`, rotateAiClientId);
+  });
+  $("#btnAiToggleSettings")?.addEventListener("click", () => {
+    $("#aiSettingsPanel")?.classList.toggle("hidden");
+  });
+  $("#btnAiSaveConfig")?.addEventListener("click", saveAiConfig);
+  $("#btnAiTestConn")?.addEventListener("click", testAiConnection);
+  $("#btnAiNewSession")?.addEventListener("click", createNewAiSession);
+  $("#btnAiDelSession")?.addEventListener("click", deleteCurrentAiSession);
+  $("#aiSessionSelect")?.addEventListener("change", (e) => loadAiSessionMessages(e.target.value));
+
+  // 左侧历史指令栏交互
+  $("#btnAiToggleSidebar")?.addEventListener("click", () => {
+    state.ai.sidebarOpen = !state.ai.sidebarOpen;
+    localStorage.setItem(AI_LS_SB_OPEN, state.ai.sidebarOpen ? "1" : "0");
+    applyAiSidebarLayout();
+  });
+  $("#btnAiSbClose")?.addEventListener("click", () => {
+    state.ai.sidebarOpen = false;
+    localStorage.setItem(AI_LS_SB_OPEN, "0");
+    applyAiSidebarLayout();
+  });
+  $("#aiSbBackdrop")?.addEventListener("click", () => {
+    state.ai.sidebarOpen = false;
+    localStorage.setItem(AI_LS_SB_OPEN, "0");
+    applyAiSidebarLayout();
+  });
+  $("#btnAiSbMode")?.addEventListener("click", () => {
+    state.ai.sidebarMode = state.ai.sidebarMode === "docked" ? "floating" : "docked";
+    localStorage.setItem(AI_LS_SB_MODE, state.ai.sidebarMode);
+    applyAiSidebarLayout();
+  });
+  $("#btnAiSbRefresh")?.addEventListener("click", () => refreshAiConfigAndSessions(true));
+  $("#btnAiSbClearAll")?.addEventListener("click", confirmClearAllAiHistory);
+
+  let aiSbSearchTimer = null;
+  $("#aiSbSearch")?.addEventListener("input", () => {
+    clearTimeout(aiSbSearchTimer);
+    aiSbSearchTimer = setTimeout(() => renderAiHistorySidebar(true), 120);
+  });
+  $("#aiSbTimeFilter")?.addEventListener("change", () => renderAiHistorySidebar(true));
+  $("#aiSbStatusFilter")?.addEventListener("change", () => renderAiHistorySidebar(true));
+  $("#btnAiSbReset")?.addEventListener("click", () => {
+    if ($("#aiSbSearch")) $("#aiSbSearch").value = "";
+    if ($("#aiSbTimeFilter")) $("#aiSbTimeFilter").value = "all";
+    if ($("#aiSbStatusFilter")) $("#aiSbStatusFilter").value = "all";
+    renderAiHistorySidebar(true);
+  });
+
+  $("#aiHistSidebar")?.addEventListener("contextmenu", (ev) => openAiSbContextMenu(ev, null));
+  $("#aiCtxReuse")?.addEventListener("click", () => {
+    const t = _aiCtxTargetTurn;
+    closeAiSbContextMenu();
+    if (!t || !t.prompt) return;
+    const inp = $("#aiPromptInput");
+    if (inp) {
+      inp.value = t.prompt;
+      autoResizeAiInput();
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
+  });
+  $("#aiCtxDeleteOne")?.addEventListener("click", () => {
+    const t = _aiCtxTargetTurn;
+    closeAiSbContextMenu();
+    if (t) confirmDeleteAiTurn(t);
+  });
+  $("#aiCtxDeleteFiltered")?.addEventListener("click", () => {
+    closeAiSbContextMenu();
+    const { items } = collectFilteredAiTurns();
+    const delIds = items.filter((t) => t.status !== "working").map((t) => t.turn_id);
+    if (!delIds.length) return;
+    openConfirm(I18N.t("ai.confirmDeleteFiltered", { n: delIds.length }), () => deleteAiTurnsByIds(delIds));
+  });
+  $("#aiCtxClearAll")?.addEventListener("click", () => {
+    closeAiSbContextMenu();
+    confirmClearAllAiHistory();
+  });
+  document.addEventListener("click", closeAiSbContextMenu);
+  $("#aiSbList")?.addEventListener("scroll", () => syncAiSbIndicator(true), { passive: true });
+
+  // 左侧历史栏右缘拖拽调宽
+  const sbResizer = $("#aiSbResizer");
+  if (sbResizer) {
+    sbResizer.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = state.ai.sidebarWidth;
+      sbResizer.classList.add("is-dragging");
+      const onMove = (ev) => {
+        state.ai.sidebarWidth = Math.max(180, Math.min(380, Math.round(startW + (ev.clientX - startX))));
+        $("#aiModalDialog")?.style.setProperty("--ai-sb-w", `${state.ai.sidebarWidth}px`);
+      };
+      const onUp = () => {
+        sbResizer.classList.remove("is-dragging");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        localStorage.setItem(AI_LS_SB_W, String(state.ai.sidebarWidth));
+        syncAiSbIndicator(true);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+    sbResizer.addEventListener("dblclick", () => {
+      state.ai.sidebarWidth = 248;
+      localStorage.setItem(AI_LS_SB_W, "248");
+      $("#aiModalDialog")?.style.setProperty("--ai-sb-w", "248px");
+      syncAiSbIndicator(true);
+    });
+  }
+
+  // 分页切换与分屏拖拽调宽
+  $("#aiTabLog")?.addEventListener("click", () => switchAiTab("log"));
+  $("#aiTabResult")?.addEventListener("click", () => switchAiTab("result"));
+  $("#aiTabSplit")?.addEventListener("click", () => switchAiTab(state.ai.activeTab === "split" ? "result" : "split"));
+
+  const splitResizer = $("#aiSplitResizer");
+  if (splitResizer) {
+    splitResizer.addEventListener("pointerdown", (e) => {
+      if (state.ai.activeTab !== "split") return;
+      e.preventDefault();
+      const stage = $("#aiStageBody");
+      if (!stage) return;
+      splitResizer.classList.add("is-dragging");
+      const onMove = (ev) => {
+        const rect = stage.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.max(25, Math.min(70, ((ev.clientX - rect.left) / rect.width) * 100));
+        $("#aiModalDialog")?.style.setProperty("--ai-split-log-w", `${pct.toFixed(1)}%`);
+        localStorage.setItem(AI_LS_SPLIT_W, pct.toFixed(1));
+      };
+      const onUp = () => {
+        splitResizer.classList.remove("is-dragging");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+    splitResizer.addEventListener("dblclick", () => {
+      $("#aiModalDialog")?.style.setProperty("--ai-split-log-w", "44%");
+      localStorage.setItem(AI_LS_SPLIT_W, "44");
+    });
+  }
+
+  // 独立结果页工具栏
+  $("#btnAiResPrev")?.addEventListener("click", () => stepAiResultTurn(-1));
+  $("#btnAiResNext")?.addEventListener("click", () => stepAiResultTurn(1));
+  $("#btnAiResMode")?.addEventListener("click", () => {
+    if (state.ai.currentResult?.embeddedHtml) {
+      state.ai.currentResult.showSource = !state.ai.currentResult.showSource;
+      renderAiResultPane(state.ai.currentResult, true);
+    }
+  });
+  $("#btnAiResCopy")?.addEventListener("click", () => {
+    if (state.ai.currentResult?.text) aiCopyText(state.ai.currentResult.text);
+  });
+  $("#btnAiResPrint")?.addEventListener("click", () => {
+    const iframe = $("#aiResultViewport iframe.ai-result-iframe");
+    if (iframe?.contentWindow) {
+      try { iframe.contentWindow.focus(); iframe.contentWindow.print(); return; } catch {}
+    }
+    window.print();
+  });
+  $("#btnAiResFullscreen")?.addEventListener("click", async () => {
+    const vp = $("#aiResultViewport");
+    if (!vp) return;
+    try {
+      if (document.fullscreenElement === vp) await document.exitFullscreen();
+      else await vp.requestFullscreen();
+    } catch {}
+  });
+  $("#btnAiResOpenExt")?.addEventListener("click", () => {
+    const emb = state.ai.currentResult?.embeddedHtml;
+    if (!emb) return;
+    const blob = new Blob([injectThemeIntoAiHtml(emb.html)], { type: "text/html; charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
+  $("#btnAiResDownload")?.addEventListener("click", () => {
+    const res = state.ai.currentResult;
+    if (!res) return;
+    if (res.embeddedHtml) {
+      aiDownloadBlob(new Blob([injectThemeIntoAiHtml(res.embeddedHtml.html)], { type: "text/html; charset=utf-8" }), res.embeddedHtml.filename);
+    } else {
+      aiDownloadBlob(new Blob([res.text || ""], { type: "text/markdown; charset=utf-8" }), "ai_result.md");
+    }
+  });
+
+  // 等候队列托盘折叠、显式入队、顺序执行、清空、快捷芯片与输入区
+  $("#aiQueueHead")?.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    state.ai.queueCollapsed = !state.ai.queueCollapsed;
+    renderAiCommandQueue();
+  });
+  $("#btnAiQueueRun")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    flushNextAiQueuedCommand();
+  });
+  $("#btnAiQueueClear")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!state.ai.queue.length) return;
+    state.ai.queue = [];
+    renderAiCommandQueue();
+  });
+  const enqueueFromInput = () => {
+    const inp = $("#aiPromptInput");
+    const text = (inp?.value || "").trim();
+    if (!text) return;
+    enqueueAiCommand(text, $("#aiModelSelect")?.value || "deepseek-chat");
+    inp.value = "";
+    autoResizeAiInput();
+    resetAiInputHistCursor();
+    inp.focus();
+  };
+  $("#btnAiEnqueue")?.addEventListener("click", enqueueFromInput);
+  $("#btnAiSend")?.addEventListener("click", () => sendAiPrompt());
+  $("#btnAiStop")?.addEventListener("click", stopAiStreaming);
+
+  const promptInp = $("#aiPromptInput");
+  if (promptInp) {
+    promptInp.addEventListener("input", () => {
+      resetAiInputHistCursor();
+      autoResizeAiInput();
+    });
+    promptInp.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        enqueueFromInput();
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendAiPrompt();
+        return;
+      }
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const val = promptInp.value;
+        const pos = promptInp.selectionStart ?? 0;
+        const end = promptInp.selectionEnd ?? pos;
+        const inBrowse = _aiInputHist.index !== -1;
+        if (e.key === "ArrowUp") {
+          const onFirstLine = pos === end && val.slice(0, pos).indexOf("\n") === -1;
+          if (!inBrowse && !onFirstLine) return;
+          if (!inBrowse) {
+            const hist = getAiSentPromptHistory();
+            if (!hist.length) return;
+            _aiInputHist.snapshot = hist;
+            _aiInputHist.draft = val;
+            _aiInputHist.index = hist.length - 1;
+          } else if (_aiInputHist.index > 0) {
+            _aiInputHist.index -= 1;
+          } else {
+            e.preventDefault();
+            return;
+          }
+          e.preventDefault();
+          const next = _aiInputHist.snapshot[_aiInputHist.index] || "";
+          promptInp.value = next;
+          autoResizeAiInput();
+          promptInp.setSelectionRange(next.length, next.length);
+        } else if (e.key === "ArrowDown" && inBrowse) {
+          e.preventDefault();
+          if (_aiInputHist.index < _aiInputHist.snapshot.length - 1) {
+            _aiInputHist.index += 1;
+            const next = _aiInputHist.snapshot[_aiInputHist.index] || "";
+            promptInp.value = next;
+            autoResizeAiInput();
+            promptInp.setSelectionRange(next.length, next.length);
+          } else {
+            const d = _aiInputHist.draft;
+            resetAiInputHistCursor();
+            promptInp.value = d;
+            autoResizeAiInput();
+            promptInp.setSelectionRange(d.length, d.length);
+          }
+        }
+      }
+    });
+  }
+
+  $$("[data-ai-quick]").forEach((btn) => {
+    btn.addEventListener("click", () => triggerAiQuickTask(btn.dataset.aiQuick));
+  });
+
+  // 消息区与结果区事件委托（填入编辑器 / 复制代码块 / 审批批准与拒绝）
+  const delegateAiClick = (e) => {
+    const applyBtn = e.target.closest("[data-ai-apply-code]");
+    if (applyBtn) {
+      const entry = state.ai.draftRegistry[applyBtn.dataset.aiApplyCode];
+      if (entry) applyAiDraftToEditor(entry.code, entry.operands);
+      return;
+    }
+    const copyBtn = e.target.closest("[data-ai-copy-code]");
+    if (copyBtn) {
+      const entry = state.ai.draftRegistry[copyBtn.dataset.aiCopyCode];
+      if (entry) aiCopyText(entry.code, copyBtn);
+      return;
+    }
+    const approveBtn = e.target.closest("[data-ai-approve]");
+    if (approveBtn) {
+      resolveAiApproval(approveBtn.dataset.aiApprove, true, approveBtn.closest(".ai-approval-card"));
+      return;
+    }
+    const rejectBtn = e.target.closest("[data-ai-reject]");
+    if (rejectBtn) {
+      resolveAiApproval(rejectBtn.dataset.aiReject, false, rejectBtn.closest(".ai-approval-card"));
+    }
+  };
+  $("#aiMessages")?.addEventListener("click", delegateAiClick);
+  $("#aiResultViewport")?.addEventListener("click", delegateAiClick);
+  $("#aiMessages")?.addEventListener("scroll", updateAiScrollBottomBtn, { passive: true });
+  $("#btnAiScrollBottom")?.addEventListener("click", () => scrollAiFeedBottom(true));
+}
+
+/* ---------------- 全局即时悬停提示气泡（Tooltip） ---------------- */
+
+const _uiTooltipState = {
+  timer: null,
+  activeEl: null,
+};
+
+function restoreNativeTitle(el) {
+  if (!el || !el.dataset) return;
+  const saved = el.dataset.origTitle;
+  delete el.dataset.origTitle;
+  // 若悬停期间 JS 已更新了新的 title，则保留最新值，不被旧值覆盖
+  if (saved && !el.getAttribute("title")) {
+    el.setAttribute("title", saved);
+  }
+}
+
+function hideInstantTooltip() {
+  if (_uiTooltipState.timer) {
+    clearTimeout(_uiTooltipState.timer);
+    _uiTooltipState.timer = null;
+  }
+  if (_uiTooltipState.activeEl) {
+    restoreNativeTitle(_uiTooltipState.activeEl);
+    _uiTooltipState.activeEl = null;
+  }
+  const tip = $("#uiTooltip");
+  if (tip) {
+    tip.classList.remove("is-visible", "is-top");
+    tip.classList.add("hidden");
+    tip.setAttribute("aria-hidden", "true");
+  }
+}
+
+function positionInstantTooltip(targetEl, tipEl) {
+  const rect = targetEl.getBoundingClientRect();
+  if (!rect.width && !rect.height) return;
+  tipEl.classList.remove("hidden");
+  tipEl.style.left = "0px";
+  tipEl.style.top = "0px";
+  const tipRect = tipEl.getBoundingClientRect();
+  const gap = 8;
+  const margin = 8;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+
+  let left = rect.left + rect.width / 2 - tipRect.width / 2;
+  left = Math.max(margin, Math.min(left, vw - tipRect.width - margin));
+
+  let top = rect.bottom + gap;
+  let placeTop = false;
+  if (top + tipRect.height > vh - margin && rect.top - gap - tipRect.height >= margin) {
+    top = rect.top - gap - tipRect.height;
+    placeTop = true;
+  }
+
+  tipEl.classList.toggle("is-top", placeTop);
+  tipEl.style.left = `${Math.round(left)}px`;
+  tipEl.style.top = `${Math.round(top)}px`;
+  tipEl.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => tipEl.classList.add("is-visible"));
+}
+
+function showInstantTooltipFor(el) {
+  const tip = $("#uiTooltip");
+  if (!tip || !el) return;
+  const text = (el.getAttribute("title") || el.dataset?.origTitle || "").trim();
+  if (!text) return;
+
+  if (_uiTooltipState.activeEl && _uiTooltipState.activeEl !== el) {
+    hideInstantTooltip();
+  }
+  _uiTooltipState.activeEl = el;
+  // 暂存并临时清空原生 title，防止浏览器 600ms 后弹出双重重叠提示框
+  if (el.getAttribute("title")) {
+    el.dataset.origTitle = el.getAttribute("title");
+    el.removeAttribute("title");
+  }
+  if (_uiTooltipState.timer) clearTimeout(_uiTooltipState.timer);
+  _uiTooltipState.timer = setTimeout(() => {
+    _uiTooltipState.timer = null;
+    if (_uiTooltipState.activeEl !== el || !document.body.contains(el)) return;
+    const latest = (el.getAttribute("title") || el.dataset?.origTitle || "").trim();
+    if (!latest) return;
+    tip.textContent = latest;
+    positionInstantTooltip(el, tip);
+  }, 110);
+}
+
+function initInstantTooltips() {
+  const selector = "button[title], button[data-orig-title], a[title], a[data-orig-title], [data-i18n-title]";
+
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target?.closest?.(selector);
+    if (!el || el === _uiTooltipState.activeEl) return;
+    if (!(el.getAttribute("title") || el.dataset?.origTitle)) return;
+    showInstantTooltipFor(el);
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    const active = _uiTooltipState.activeEl;
+    if (!active) return;
+    const related = e.relatedTarget;
+    if (related && active.contains(related)) return;
+    if (e.target && active.contains(e.target)) {
+      hideInstantTooltip();
+    }
+  });
+
+  document.addEventListener("focusin", (e) => {
+    const el = e.target?.closest?.(selector);
+    if (!el || !(el.getAttribute("title") || el.dataset?.origTitle)) return;
+    showInstantTooltipFor(el);
+  });
+
+  document.addEventListener("focusout", () => hideInstantTooltip());
+  document.addEventListener("mousedown", () => hideInstantTooltip(), true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideInstantTooltip();
+  });
+  window.addEventListener("scroll", () => hideInstantTooltip(), true);
+  window.addEventListener("resize", () => hideInstantTooltip());
 }
 
 /* ---------------- 初始化入口 ---------------- */
@@ -7829,6 +9798,7 @@ async function bootstrap() {
     "celestial-aurora";
   applyTheme(savedTheme);
   I18N.apply();
+  initInstantTooltips();
   updatePrefsButtonTitle();
   updateFullscreenButtonUi();
   updateFilterBadges();
