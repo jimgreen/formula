@@ -2039,12 +2039,13 @@ body.is-resizing-col .workbench-sidebar {
   display: flex;
   align-items: center;
   gap: 5px;
-  height: 29px;
+  height: 30px;
   padding: 0 6px;
   border-radius: var(--radius-btn);
   cursor: pointer;
   color: var(--sidebar-text);
-  font-size: 12.5px;
+  font-size: 13.5px;
+  font-weight: 600;
   user-select: none;
   transition: background var(--ease), color var(--ease), box-shadow var(--ease);
 }
@@ -2130,14 +2131,20 @@ body.is-resizing-col .workbench-sidebar {
 
 .side-tree .tree-node-child {
   padding-left: 26px;
-  height: 26px;
-  font-size: 12px;
+  height: 25px;
+  font-size: 11.5px;
+  font-weight: 400;
   color: var(--sidebar-text);
-  opacity: 0.88;
+  opacity: 0.86;
 }
 
 .side-tree .tree-node-child.is-selected {
   opacity: 1;
+  font-weight: 600;
+}
+
+.side-tree .tree-node-child .mono-muted {
+  font-size: 10.5px;
 }
 
 .side-tree .tree-label {
@@ -3618,6 +3625,50 @@ body.is-resizing-row * {
   text-overflow: ellipsis;
 }
 
+/* 多级 SQLite 目录层级字号与字重梯度（逐级递减，清晰区分父子层次） */
+.fs-dir-row[data-depth="0"] {
+  height: 28px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.fs-dir-row[data-depth="1"] {
+  height: 26px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.fs-dir-row[data-depth="2"] {
+  height: 25px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.fs-dir-row[data-depth="3"],
+.fs-dir-row[data-depth="4"] {
+  height: 24px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.fs-db-row {
+  height: 24px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+.fs-db-row[data-depth="3"],
+.fs-db-row[data-depth="4"] {
+  font-size: 11px;
+}
+.fs-caret {
+  width: 11px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
 .fs-dir-row:hover, .fs-db-row:hover, .tbl-row:hover {
   background: var(--bg-hover);
 }
@@ -5037,6 +5088,47 @@ body.view-dashboard .workbench-content {
 .pop-group-row {
   font-weight: 600;
   color: var(--text-secondary);
+}
+
+.pop-group-row {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+/* 单元格分级下拉多级目录字号与字重梯度 */
+.pop-dir-row[data-depth="0"] {
+  height: 28px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.pop-dir-row[data-depth="1"] {
+  height: 26px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.pop-dir-row[data-depth="2"] {
+  height: 25px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.pop-dir-row[data-depth="3"],
+.pop-dir-row[data-depth="4"] {
+  height: 24px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.pop-item-row {
+  height: 24px;
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.pop-item-row[data-depth="3"],
+.pop-item-row[data-depth="4"] {
+  font-size: 11px;
 }
 
 .pop-dir-row:hover,

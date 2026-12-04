@@ -202,10 +202,10 @@
       display: block;
       padding: 5px 8px;
       border-radius: 6px;
-      color: var(--text-secondary);
+      color: var(--text-primary);
       text-decoration: none;
-      font-size: 12px;
-      font-weight: 500;
+      font-size: 13px;
+      font-weight: 600;
       line-height: 1.35;
       transition: background 150ms ease, color 150ms ease;
     }
@@ -216,16 +216,17 @@
     .toc-list a.is-active {
       background: var(--accent-soft);
       color: var(--accent);
-      font-weight: 600;
+      font-weight: 700;
       box-shadow: inset 3px 0 0 var(--accent);
     }
     .toc-sub {
-      padding-left: 12px;
-      margin: 2px 0 4px;
+      padding-left: 14px;
+      margin: 2px 0 5px;
       list-style: none;
     }
     .toc-sub a {
       font-size: 11.5px;
+      font-weight: 400;
       padding: 3px 8px;
       color: var(--text-muted);
     }
@@ -406,7 +407,7 @@
       display: flex;
       align-items: baseline;
       gap: 6px;
-      font-size: 10pt;
+      font-size: 10.5pt;
       font-weight: 700;
       color: var(--text-primary);
       text-decoration: none;
@@ -428,7 +429,8 @@
       margin: 2px 0;
     }
     .print-toc-subs a {
-      font-size: 9pt;
+      font-size: 8.8pt;
+      font-weight: 400;
       color: var(--text-secondary);
       text-decoration: none;
       line-height: 1.45;
@@ -1511,7 +1513,7 @@ python -m formula `
         <ol>
           <li><strong>切换页面跟随指示条</strong>：在大屏总览、公式定义、实时监视之间切换时，左侧竖条和底色块会平滑跟着滑过去，一眼知道当前在哪一页。</li>
           <li><strong>收成 56px 窄图标条</strong>：点侧栏顶部的折叠按钮，可以在“完整展开”和“56px 窄图标条”之间切换；屏幕小时收起来，能给中间的表格和代码腾出更多空间。</li>
-          <li><strong>分类目录树展开/收起</strong>：点分类行展开它下面的公式，再点具体公式直接跳过去编辑；上方还带「全部展开/折叠」「新建分类」「刷新」按钮和快速搜索框。</li>
+          <li><strong>分类目录树展开/收起与分级字号</strong>：一级分类（<code>13.5px</code> 半粗）与二级子公式（<code>11.5px</code> 常规）采用明显字号与字重落差，层次清晰；点分类行展开它下面的公式，再点具体公式直接跳过去编辑；上方还带「全部展开/折叠」「新建分类」「刷新」按钮和快速搜索框。</li>
           <li><strong>窄条状态下悬停弹子菜单</strong>：收成 56px 图标条以后，鼠标移到或点某个分类图标，会在侧栏右边弹出这个分类下的完整公式列表，不用再把整个侧栏展开就能切换公式，按 <span class="kbd">Esc</span> 就能关掉。</li>
           <li><strong>拖边调宽度</strong>：鼠标移到侧栏最右边的竖线上，光标变成左右箭头后可以随便拖宽或拖窄（范围 <code>168px–360px</code>）；<strong>双击这条边线立刻恢复默认宽度</strong>。</li>
           <li><strong>拖拽给分类排序</strong>：按住分类行最左边的 6 个小点（<code>⋮⋮</code>）上下拖，松手就把新的排序保存到数据库；选中分类后也可以用键盘 <span class="kbd">Alt</span> + <span class="kbd">↑</span> / <span class="kbd">↓</span> 微调顺序。</li>
@@ -1653,18 +1655,18 @@ python -m formula `
 
         <p>选具体的 SQLite 库、表、行和字段有两种方式，按顺手程度随便用：</p>
         <ul>
-          <li><strong>方式 A：点单元格原地弹出下拉框</strong> —— 点「SQLite 库」「表名」「行记录」「字段」任意一格，原地弹出带搜索的下拉列表。选库时支持多级目录折叠展开；选字段时会自动把数值字段排在前面；选行记录时可以选单行、<code>全部行 [*]</code> 或 <code>空向量 []</code>。</li>
-          <li><strong>方式 B：点靶心图标开三栏数据浏览器</strong> —— 如果记不清具体是哪一行，点行尾的靶心按钮打开三栏弹窗：左边选数据库、中间选表（带中文名和总行数）、右边直接看表里真实数据，点一下目标单元格或者点顶部的「全部行 (*)」就绑好了。</li>
+          <li><strong>方式 A：点单元格原地弹出下拉框</strong> —— 点「SQLite 库」「表名」「行记录」「字段」任意一格，原地弹出带搜索的下拉列表。选库时支持多级目录折叠展开，各级目录按层级逐级递减字号与字重（<code>13.5px → 12.5px → 12px → 11.5px → 11px</code> 叶子库），父子层次一目了然；选字段时会自动把数值字段排在前面；选行记录时可以选单行、<code>全部行 [*]</code> 或 <code>空向量 []</code>。</li>
+          <li><strong>方式 B：点靶心图标开三栏数据浏览器</strong> —— 如果记不清具体是哪一行，点行尾的靶心按钮打开三栏弹窗：左边同样采用逐级字号递减的多级 SQLite 目录树、中间选表（带中文名和总行数）、右边直接看表里真实数据，点一下目标单元格或者点顶部的「全部行 (*)」就绑好了。</li>
         </ul>
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/05_cell_popover.png" alt="单元格内多级目录 SQLite 库选择器" />
-          <figcaption><span class="fig-tag">图 6</span>方式 A：直接点击「SQLite 库」单元格，原地弹出带搜索和多级目录树的选择浮层。</figcaption>
+          <figcaption><span class="fig-tag">图 6</span>方式 A：直接点击「SQLite 库」单元格，原地弹出带搜索与分级字号层次的多级目录树浮层（左侧分类树同样按一级/二级字号分层）。</figcaption>
         </figure>
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/06_picker_modal.png" alt="三栏 SQLite 数据向量拾取弹窗" />
-          <figcaption><span class="fig-tag">图 7</span>方式 B：三栏数据浏览器弹窗，直接看真实表记录点选单元格或整列绑定。</figcaption>
+          <figcaption><span class="fig-tag">图 7</span>方式 B：三栏数据浏览器弹窗，左栏多级 SQLite 目录树按层级逐级递减字号与字重，右侧直接查看真实表记录点选单元格或整列绑定。</figcaption>
         </figure>
 
         <h3 id="sec-def-whatif">6.4 校核、试算与 What-If 模拟</h3>

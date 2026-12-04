@@ -1763,10 +1763,11 @@ function renderCellPopover() {
       const lines = [];
       const walk = (node, depth) => {
         const pad = 6 + depth * 13;
+        const depthAttr = Math.min(depth, 4);
         if (node.type === "dir") {
           const expanded = kw ? true : popoverState.expandedDirs.has(node.path);
           lines.push(`
-            <div class="pop-dir-row" style="padding-left:${pad}px" data-pop-dir="${escHtml(node.path)}" title="${escHtml(node.path)}">
+            <div class="pop-dir-row" data-depth="${depthAttr}" style="padding-left:${pad}px" data-pop-dir="${escHtml(node.path)}" title="${escHtml(node.path)}">
               <span class="pop-caret">${expanded ? "▾" : "▸"}</span>
               <span class="pop-label">${escHtml(node.name)}</span>
               <span class="pop-meta">${node.db_count}</span>
@@ -1777,7 +1778,7 @@ function renderCellPopover() {
         } else {
           const sel = node.path === selectedDb;
           lines.push(`
-            <div class="pop-item-row ${sel ? "is-selected" : ""}" style="padding-left:${pad + 6}px" data-pop-val="${escHtml(node.path)}" title="${escHtml(node.path)}">
+            <div class="pop-item-row ${sel ? "is-selected" : ""}" data-depth="${depthAttr}" style="padding-left:${pad + 6}px" data-pop-val="${escHtml(node.path)}" title="${escHtml(node.path)}">
               <span class="pop-label">${escHtml(node.name)}</span>
             </div>`);
         }
@@ -2426,11 +2427,12 @@ function renderPickerDbTree() {
   const lines = [];
   function walk(node, depth) {
     const pad = 6 + depth * 13;
+    const depthAttr = Math.min(depth, 4);
     if (node.type === "dir") {
       const expanded = kw ? true : state.picker.expandedDirs.has(node.path);
       lines.push(`
-        <div class="fs-dir-row" style="padding-left:${pad}px" data-fs-dir="${escHtml(node.path)}">
-          <span>${expanded ? "▾" : "▸"}</span>
+        <div class="fs-dir-row" data-depth="${depthAttr}" style="padding-left:${pad}px" data-fs-dir="${escHtml(node.path)}">
+          <span class="fs-caret">${expanded ? "▾" : "▸"}</span>
           <span class="fs-name" title="${escHtml(node.path)}">${escHtml(node.name)}</span>
           <span class="fs-meta">${node.db_count}</span>
         </div>
@@ -2444,7 +2446,7 @@ function renderPickerDbTree() {
         ? `${(node.size_bytes / 1048576).toFixed(1)}M`
         : `${Math.max(1, Math.round(node.size_bytes / 1024))}K`;
       lines.push(`
-        <div class="fs-db-row ${sel ? "is-selected" : ""}" style="padding-left:${pad}px" data-fs-db="${escHtml(node.path)}" title="${escHtml(node.path)}">
+        <div class="fs-db-row ${sel ? "is-selected" : ""}" data-depth="${depthAttr}" style="padding-left:${pad}px" data-fs-db="${escHtml(node.path)}" title="${escHtml(node.path)}">
           <span class="fs-name">${escHtml(node.name)}</span>
           <span class="fs-meta">${kb}</span>
         </div>
