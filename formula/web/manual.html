@@ -540,8 +540,20 @@
       text-align: left;
     }
 
-    /* 截图展示卡片（A4 版心按比例限高，一页可稳排 2 步图文） */
+    /* 截图展示卡片（强制永不超宽：A4 版心与窄屏/打印均严格约束在 100% 宽度内） */
+    img, svg {
+      max-width: 100%;
+      height: auto;
+      box-sizing: border-box;
+    }
+    .doc-section, .example-card, .example-body, .step-block, .doc-figure {
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+    }
     .doc-figure {
+      width: 100%;
+      max-width: 100%;
       margin: 10px 0 13px;
       background: var(--bg-subtle);
       border: 1px solid var(--border-strong);
@@ -553,10 +565,11 @@
     }
     .doc-figure img {
       display: block;
-      max-width: 100%;
-      width: auto;
-      max-height: 102mm;
+      width: 100%;
+      max-width: 100% !important;
+      max-height: 100mm;
       height: auto;
+      object-fit: contain;
       margin: 0 auto;
       border-bottom: 1px solid var(--border);
     }
@@ -891,12 +904,24 @@
     html[data-export="pdf"] .doc-toc { display: none !important; }
     html[data-export="pdf"] .doc-layout {
       display: block;
-      max-width: none;
+      width: 100%;
+      max-width: 178mm;
+      margin: 0 auto;
       padding: 0;
+      overflow: hidden;
     }
     html[data-export="pdf"] .doc-main {
-      width: auto;
+      width: 100%;
+      max-width: 100%;
       gap: 0;
+    }
+    html[data-export="pdf"] .doc-figure,
+    html[data-export="pdf"] .doc-figure img {
+      max-width: 100% !important;
+      width: 100% !important;
+      max-height: 98mm;
+      height: auto !important;
+      object-fit: contain;
     }
     html[data-export="pdf"] .a4-sheet {
       border: 0;
@@ -937,8 +962,10 @@
         line-height: 1.6;
       }
       .doc-topbar, .doc-toc { display: none !important; }
-      .doc-layout { display: block; max-width: none; padding: 0; }
-      .doc-main { width: auto; gap: 0; }
+      .doc-layout { display: block; width: 100% !important; max-width: 178mm !important; margin: 0 auto; padding: 0; overflow: hidden; }
+      .doc-main { width: 100% !important; max-width: 100% !important; gap: 0; }
+      .doc-figure { width: 100% !important; max-width: 100% !important; overflow: hidden !important; }
+      .doc-figure img { width: 100% !important; max-width: 100% !important; max-height: 96mm !important; height: auto !important; object-fit: contain !important; }
       .a4-sheet {
         background: #FFFFFF !important;
         border: 0 !important;
@@ -1145,7 +1172,7 @@
             </div>
             <div class="cover-meta-card">
               <div class="cover-meta-label">内含实机操作图</div>
-              <div class="cover-meta-val">12 章 · 43 幅实机截图</div>
+              <div class="cover-meta-val">12 章 · 55 幅实机截图</div>
             </div>
           </div>
         </div>
@@ -1508,6 +1535,11 @@ python -m formula `
           <figcaption><span class="fig-tag">图 1</span>大屏总览页与顶栏全局控制区（默认暗色配色）。</figcaption>
         </figure>
 
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/21_topbar_tooltip_manual_menu.png" alt="顶栏纯图标悬停即时 Tooltip 与软件说明书下拉菜单" />
+          <figcaption><span class="fig-tag">图 2</span>顶栏纯图标悬停 110ms 即时提示浮泡（如「AI 公式助手 (Ctrl+K)」）与右上角「软件说明书」下拉菜单（在线阅读 / 下载 HTML / 下载 PDF）。</figcaption>
+        </figure>
+
         <h3 id="sec-sidebar">4.2 侧边栏常用操作</h3>
         <p>左侧边栏把「三大页面切换」和「公式分类目录树」合在了一起，下面这 6 个顺手操作都记在浏览器本地缓存里，刷新页面不会丢：</p>
         <ol>
@@ -1521,12 +1553,17 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/02_sidebar_docked.png" alt="侧边栏展开态与分类目录树" />
-          <figcaption><span class="fig-tag">图 2</span>侧边栏内嵌展开态：包含页面导航、分类目录树、拖拽排序手柄和底部说明书快捷入口。</figcaption>
+          <figcaption><span class="fig-tag">图 3</span>侧边栏内嵌展开态：包含页面导航、分类目录树、拖拽排序手柄和底部说明书快捷入口。</figcaption>
         </figure>
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/03_sidebar_rail_flyout.png" alt="侧边栏 56px 图标轨与弹出子菜单" />
-          <figcaption><span class="fig-tag">图 3</span>侧边栏收窄为 56px 图标条后，点击分类图标在右侧直接弹出子公式列表。</figcaption>
+          <figcaption><span class="fig-tag">图 4</span>侧边栏收窄为 56px 图标条后，点击分类图标在右侧直接弹出子公式列表。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/22_sidebar_type_modal_search.png" alt="侧边栏分类搜索与新建分类弹窗" />
+          <figcaption><span class="fig-tag">图 5</span>点击侧边栏「新建分类（+）」图标打开分类管理弹窗，同时呈现侧栏分级字号（一级分类 13.5px / 二级公式 11.5px）与过滤框。</figcaption>
         </figure>
 
         <h3 id="sec-themes">4.3 配色主题与中/英/俄切换</h3>
@@ -1536,7 +1573,12 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/12_dashboard_light_prefs.png" alt="浅色主题与语言切换弹窗" />
-          <figcaption><span class="fig-tag">图 4</span>切到浅色主题并展开右上角「主题与语言」弹窗的效果。</figcaption>
+          <figcaption><span class="fig-tag">图 6</span>切到浅色主题并展开右上角「主题与语言」弹窗的效果。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/23_i18n_en_switch.png" alt="一键切换英文（en-US）后的完整工作台界面" />
+          <figcaption><span class="fig-tag">图 7</span>通过右上角外观菜单一键切换为 English（<code>en-US</code>）后的全界面实时翻译与防溢出布局（支持简体中文 / English / Русский 三语热切）。</figcaption>
         </figure>
 
         <h3 id="sec-auth">4.4 角色权限与只读值班锁</h3>
@@ -1546,7 +1588,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/16_auth_role_lock.png" alt="只读值班锁与工程师登录解锁弹窗" />
-          <figcaption><span class="fig-tag">图 13</span>切换为「只读值班」锁定态并打开解锁弹窗，顶栏角色变琥珀锁且所有写操作自动禁用。</figcaption>
+          <figcaption><span class="fig-tag">图 8</span>切换为「只读值班」锁定态并打开解锁弹窗，顶栏角色变琥珀锁且所有写操作自动禁用。</figcaption>
         </figure>
 
         <h3 id="sec-audit">4.5 操作审计日志与报表导出</h3>
@@ -1556,7 +1598,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/18_audit_logs_modal.png" alt="操作审计日志筛选与报表导出弹窗" />
-          <figcaption><span class="fig-tag">图 18</span>操作审计日志弹窗：支持按起止时间、动作、操作人筛选历史变更并一键导出 CSV / JSON 报表。</figcaption>
+          <figcaption><span class="fig-tag">图 9</span>操作审计日志弹窗：支持按起止时间、动作、操作人筛选历史变更并一键导出 CSV / JSON 报表。</figcaption>
         </figure>
 
         <h3 id="sec-ai-assistant">4.6 AI 公式助手控制台（DeepSeek + Agent Harness · 多人并发）</h3>
@@ -1574,7 +1616,27 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/20_ai_assistant_modal.png" alt="DeepSeek + Agent Harness AI 公式助手控制台" />
-          <figcaption><span class="fig-tag">图 20</span>升级版 AI 公式助手控制台：8 向可调窗口与主画面暗色主题无缝融合，左侧可筛选/删除历史指令栏、中间日志与右侧独立结果页宽屏分屏、底部等候序列托盘（排序/↳ 插入当前/撤回/删除）以及顶栏独立终端空间胶囊。</figcaption>
+          <figcaption><span class="fig-tag">图 10</span>升级版 AI 公式助手控制台总览：8 向可调窗口与主画面暗色主题无缝融合，左侧可筛选/删除历史指令栏、中间日志与右侧独立结果页宽屏分屏、底部等候序列托盘以及顶栏独立终端空间胶囊（<code>cli_xxxx</code>）。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/24_ai_settings_config.png" alt="AI 控制台 DeepSeek 配置与 Harness 审批护栏面板" />
+          <figcaption><span class="fig-tag">图 11</span>点击顶栏设置齿轮展开配置条：填写 DeepSeek API Key、Base URL、选择 Harness 审批护栏级别与最大自主步数，并可直接点信号图标做连通测试。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/25_ai_history_sidebar_ctx.png" alt="AI 左侧历史指令栏悬浮模式与右键菜单" />
+          <figcaption><span class="fig-tag">图 12</span>左侧历史指令栏切为悬浮模式并呼出右键菜单：支持关键词高亮筛选、时间/状态双筛选以及填入重发、删单条、删筛选与清空全部历史指令。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/26_ai_result_page_light.png" alt="AI 独立结果页、自由缩放窗口与浅色主题跟随" />
+          <figcaption><span class="fig-tag">图 13</span>AI 控制台切至独立「结果」页、经右下角手柄自由缩放窗口尺寸，并实时跟随主画面浅色主题（<code>arctic-frost</code>）自动换肤。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/27_ai_queue_steer_ops.png" alt="AI 等候序列排队、排序、插入当前与删除托盘" />
+          <figcaption><span class="fig-tag">图 14</span>「等候序列」排队托盘：支持通过输入区加号图标预先编排或运行中自动入队，提供上移/下移重排、显式「↳ 插入当前」实时 <code>steer</code> 注入、撤回编辑、单条删除、一键按序执行与清空队列。</figcaption>
         </figure>
       </section>
 
@@ -1619,7 +1681,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/04_definitions_main.png" alt="公式定义工作台界面" />
-          <figcaption><span class="fig-tag">图 5</span>公式定义工作台：上方为可表内直接编辑的公式主表，左下是带语法高亮的 Python 编辑器，右下是变量绑定表。</figcaption>
+          <figcaption><span class="fig-tag">图 15</span>公式定义工作台：上方为可表内直接编辑的公式主表，左下是带语法高亮的 Python 编辑器，右下是变量绑定表。</figcaption>
         </figure>
 
         <h3 id="sec-def-list">6.1 公式列表与行内编辑</h3>
@@ -1629,6 +1691,11 @@ python -m formula `
           <li><strong>表内直接改</strong>：英文标识、名称、目标应用、分类、触发方式（周期 / 手动 / 触发）、周期秒数、优先级和启用勾选框，全都可以在表格格子里直接点开改，改完回车或点别处自动保存，不需要弹窗。</li>
           <li><strong>点击表头排序</strong>：<code>ID</code>、<code>英文标识</code>、<code>公式名称</code>、<code>周期 (s)</code>、<code>优先级</code>、<code>状态</code> 都能点列头切换升序/降序。</li>
         </ul>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/28_def_filter_batch_ops.png" alt="公式列表合并筛选浮层与工具栏操作" />
+          <figcaption><span class="fig-tag">图 16</span>点击左上漏斗图标展开「合并筛选浮层」（按目标应用、启停状态组合过滤与一键重置），右侧工具栏提供新建、模板库、复制、批量启停、删除与 JSON 导入导出纯图标操作。</figcaption>
+        </figure>
 
         <h3 id="sec-def-editor">6.2 Python 代码编辑器</h3>
         <p>编辑区顶栏左边显示当前选中的公式名，以及 <code>未保存</code> 和校核状态标签；右边按钮从左到右分别是：</p>
@@ -1661,12 +1728,17 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/05_cell_popover.png" alt="单元格内多级目录 SQLite 库选择器" />
-          <figcaption><span class="fig-tag">图 6</span>方式 A：直接点击「SQLite 库」单元格，原地弹出带搜索与分级字号层次的多级目录树浮层（左侧分类树同样按一级/二级字号分层）。</figcaption>
+          <figcaption><span class="fig-tag">图 17</span>方式 A：直接点击「SQLite 库」单元格，原地弹出带搜索与分级字号层次的多级目录树浮层（左侧分类树同样按一级/二级字号分层）。</figcaption>
         </figure>
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/06_picker_modal.png" alt="三栏 SQLite 数据向量拾取弹窗" />
-          <figcaption><span class="fig-tag">图 7</span>方式 B：三栏数据浏览器弹窗，左栏多级 SQLite 目录树按层级逐级递减字号与字重，右侧直接查看真实表记录点选单元格或整列绑定。</figcaption>
+          <figcaption><span class="fig-tag">图 18</span>方式 B：三栏数据浏览器弹窗，左栏多级 SQLite 目录树按层级逐级递减字号与字重，右侧直接查看真实表记录点选单元格或整列绑定。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/30_editor_rename_var.png" alt="变量表联动改名按钮与即时提示" />
+          <figcaption><span class="fig-tag">图 19</span>在变量绑定表中修改变量名（如将 <code>y</code> 改为 <code>y_new</code>）后，操作列自动亮起双向箭头图标（悬停显示「同步代码改名」），一键安全同步替换 Python 代码中的所有引用。</figcaption>
         </figure>
 
         <h3 id="sec-def-whatif">6.4 校核、试算与 What-If 模拟</h3>
@@ -1676,7 +1748,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/07_whatif_modal.png" alt="What-If 模拟输入试算弹窗" />
-          <figcaption><span class="fig-tag">图 8</span>What-If 模拟输入试算：临时把有功设为 <code>180.5</code>、无功设为 <code>62.0</code>，立刻算出视在功率 <code>190.851</code> 和功率因数 <code>0.9458</code>。</figcaption>
+          <figcaption><span class="fig-tag">图 20</span>What-If 模拟输入试算：临时把有功设为 <code>180.5</code>、无功设为 <code>62.0</code>，立刻算出视在功率 <code>190.851</code> 和功率因数 <code>0.9458</code>。</figcaption>
         </figure>
 
         <h3 id="sec-def-versions">6.5 版本历史、代码对比与一键回滚</h3>
@@ -1686,7 +1758,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/13_versions_diff_modal.png" alt="公式版本历史与红绿逐行代码对比弹窗" />
-          <figcaption><span class="fig-tag">图 14</span>版本历史与代码对比弹窗：左侧浏览历史快照，右侧红绿逐行比对代码及优先级变更，支持一键安全回滚。</figcaption>
+          <figcaption><span class="fig-tag">图 21</span>版本历史与代码对比弹窗：左侧浏览历史快照，右侧红绿逐行比对代码及优先级变更，支持一键安全回滚。</figcaption>
         </figure>
 
         <h3 id="sec-def-templates">6.6 常用公式模板库与存为自定义模板</h3>
@@ -1700,7 +1772,12 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/17_templates_modal.png" alt="常用公式模板库弹窗" />
-          <figcaption><span class="fig-tag">图 17</span>常用公式模板库弹窗：内置 8 套高频场景模板与站内自定义模板，右侧预览代码和变量清单，支持一键填入或新建公式。</figcaption>
+          <figcaption><span class="fig-tag">图 22</span>常用公式模板库弹窗：内置 8 套高频场景模板与站内自定义模板，右侧预览代码和变量清单，支持一键填入或新建公式。</figcaption>
+        </figure>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/29_editor_save_template_modal.png" alt="将当前公式存为自定义模板弹窗" />
+          <figcaption><span class="fig-tag">图 23</span>点击代码编辑器顶栏书签图标打开「存为自定义模板」弹窗：输入模板名称、分类与备注即可剥离具体库路径并沉淀为可复用模板。</figcaption>
         </figure>
       </section>
 
@@ -1718,7 +1795,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/08_monitor_trend.png" alt="实时监视工作台与趋势曲线" />
-          <figcaption><span class="fig-tag">图 9</span>实时监视页：左侧监视列表 + 右上趋势曲线（带悬停数值气泡）+ 右下变量实时快照。</figcaption>
+          <figcaption><span class="fig-tag">图 24</span>实时监视页：左侧监视列表 + 右上趋势曲线（带悬停数值气泡）+ 右下变量实时快照。</figcaption>
         </figure>
 
         <h3 id="sec-mon-vector">7.2 执行日志与向量逐行对照</h3>
@@ -1729,12 +1806,12 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/09_monitor_logs_filter.png" alt="执行日志页签与合并筛选浮层" />
-          <figcaption><span class="fig-tag">图 10</span>切到「执行日志」查看历史流水，同时展开左侧组合筛选浮层。</figcaption>
+          <figcaption><span class="fig-tag">图 25</span>切到「执行日志」查看历史流水，同时展开左侧组合筛选浮层。</figcaption>
         </figure>
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/10_vector_diff_modal.png" alt="向量逐行对照弹窗" />
-          <figcaption><span class="fig-tag">图 11</span>向量逐行对照弹窗：逐条核对 5 条母线的算前/算后标幺值和变化量。</figcaption>
+          <figcaption><span class="fig-tag">图 26</span>向量逐行对照弹窗：逐条核对 5 条母线的算前/算后标幺值和变化量。</figcaption>
         </figure>
 
         <h3 id="sec-deps">7.3 公式依赖图与冲突排查</h3>
@@ -1755,7 +1832,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/11_deps_modal.png" alt="公式读写依赖拓扑与优先级倒挂诊断" />
-          <figcaption><span class="fig-tag">图 12</span>公式读写依赖拓扑图：红色虚线直观标出优先级倒挂的依赖边，右侧直接列出诊断卡片并支持点击跳转修复。</figcaption>
+          <figcaption><span class="fig-tag">图 27</span>公式读写依赖拓扑图：红色虚线直观标出优先级倒挂的依赖边，右侧直接列出诊断卡片并支持点击跳转修复。</figcaption>
         </figure>
 
         <h3 id="sec-perf">7.4 计算性能排行与慢计算告警</h3>
@@ -1765,7 +1842,7 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/14_perf_ranking_modal.png" alt="计算性能排行与慢计算告警弹窗" />
-          <figcaption><span class="fig-tag">图 15</span>计算性能排行弹窗：阈值设为 <code>10 ms</code> 后立刻揪出 P95 为 <code>22.72 ms</code> 的慢计算公式并支持一键跳去优化。</figcaption>
+          <figcaption><span class="fig-tag">图 28</span>计算性能排行弹窗：阈值设为 <code>10 ms</code> 后立刻揪出 P95 为 <code>22.72 ms</code> 的慢计算公式并支持一键跳去优化。</figcaption>
         </figure>
 
         <h3 id="sec-events">7.5 事件触发驱动、测点变位监听与消息总线直连</h3>
@@ -1780,12 +1857,12 @@ python -m formula `
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/15_events_trigger_modal.png" alt="事件触发驱动与测点变位监听弹窗" />
-          <figcaption><span class="fig-tag">图 16</span>事件触发驱动弹窗：展示自动监听状态、手动演练触发栏，以及「库变位」与「外部事件」级联命中流水。</figcaption>
+          <figcaption><span class="fig-tag">图 29</span>事件触发驱动弹窗：展示自动监听状态、手动演练触发栏，以及「库变位」与「外部事件」级联命中流水。</figcaption>
         </figure>
 
         <figure class="doc-figure">
           <img src="/static/manual_assets/19_message_bus_tab.png" alt="消息总线直连配置与模拟注入联调页签" />
-          <figcaption><span class="fig-tag">图 19</span>消息总线直连页签：支持 MQTT / Redis PubSub / Kafka 切换配置、驱动就绪探测、消费统计及离线 JSON 模拟注入联调。</figcaption>
+          <figcaption><span class="fig-tag">图 30</span>消息总线直连页签：支持 MQTT / Redis PubSub / Kafka 切换配置、驱动就绪探测、消费统计及离线 JSON 模拟注入联调。</figcaption>
         </figure>
       </section>
 
@@ -2384,6 +2461,11 @@ curl -X POST http://127.0.0.1:8879/mcp ^
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" ^
   -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"</code></pre>
 
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/31_mcp_http_verify.png" alt="MCP Streamable HTTP 握手与 36 工具列表实测输出" />
+          <figcaption><span class="fig-tag">图 31</span>MCP Streamable HTTP 实测验证：<code>initialize</code> 握手返回 <code>200 OK</code>，<code>tools/list</code> 发现全部 36 个带 <code>formula_</code> 模块前缀与四级风险标注的工具。</figcaption>
+        </figure>
+
         <h3 id="sec-tests">10.4 自动化测试与回归验证（<code>tests/</code> · 29 项）</h3>
         <p>
           仓库在 <code>tests/</code> 目录下维护了 5 个自动化测试文件（共 <strong>29 项</strong>单元与端到端集成测试），全部在临时隔离目录中运行，绝不触碰生产库。每次改动代码或发布前跑一遍 <code>pytest</code>，就能把引擎、前端样式词条、说明书导出、MCP 协议和 60 人并发 AI Harness 一次回归到位：
@@ -2425,6 +2507,11 @@ py -3.11 -m pytest -v
 
 # 仅运行 AI 助手或 MCP 服务专项测试
 py -3.11 -m pytest tests/test_ai_harness.py tests/test_mcp.py -v</code></pre>
+
+        <figure class="doc-figure">
+          <img src="/static/manual_assets/32_pytest_29_passed.png" alt="全量 29 项自动化测试与 60 人并发压测全绿实测输出" />
+          <figcaption><span class="fig-tag">图 32</span>全量 29 项自动化测试套件实测通过（覆盖 60 人峰值并发 AI 隔离压测、MCP 协议、前端样式词条校验及 55 图 A4 说明书 HTML/PDF 导出）。</figcaption>
+        </figure>
       </section>
 
       <!-- ==================== 第 11 章：常见问题排查 ==================== -->
