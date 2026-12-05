@@ -17,10 +17,14 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import functools
+import inspect
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
@@ -34,6 +38,23 @@ from .parser import VALID_ROLES, evaluate_expression
 from .scheduler import FormulaScheduler
 
 DEFAULT_TOOL_PREFIX = "formula_"
+
+# MCP 工具/资源专用异步卸载线程池，防止同步 SQLite/磁盘操作阻塞 FastMCP 主事件循环
+_MCP_EXECUTOR = ThreadPoolExecutor(max_workers=32, thread_name_prefix="formula-mcp")
+
+
+def _offload_sync(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """将同步工具或资源函数包装为协程并卸载至线程池执行，完整保留签名与类型标注。"""
+    if inspect.iscoroutinefunction(fn):
+        return fn
+
+    @functools.wraps(fn)
+    async def _async_wrapper(*args: Any, **kwargs: Any) -> Any:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(_MCP_EXECUTOR, functools.partial(fn, *args, **kwargs))
+
+    _async_wrapper.__signature__ = inspect.signature(fn)
+    return _async_wrapper
 
 MCP_INSTRUCTIONS = (
     "Formula Studio 是面向多级目录 SQLite 实时库（SCADA / EMS / PAS）的公式定义、"
@@ -134,9 +155,9 @@ def create_mcp_server(
         risk_level: str,
         requires_confirm: bool = False,
     ):
-        """统一工具注册装饰器：自动附加模块前缀、标准 ToolAnnotations 与风险元数据。"""
+        """统一工具注册装饰器：附加模块前缀、标准 ToolAnnotations、风险元数据与线程池异步卸载。"""
         full_name = f"{prefix}{base_name}"
-        return mcp.tool(
+        reg = mcp.tool(
             name=full_name,
             title=title,
             annotations=_make_annotations(risk_level, title),
@@ -147,6 +168,22 @@ def create_mcp_server(
                 "requires_confirm": requires_confirm,
             },
         )
+
+        def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+            reg(_offload_sync(fn))
+            return fn
+
+        return _decorator
+
+    def _resource(uri: str):
+        """统一资源注册装饰器：将同步资源读取卸载至线程池，避免阻塞主事件循环。"""
+        reg = mcp.resource(uri)
+
+        def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+            reg(_offload_sync(fn))
+            return fn
+
+        return _decorator
 
     def _require_write(action_name: str) -> None:
         if read_only:
@@ -196,33 +233,43 @@ def create_mcp_server(
 
     @_tool("list_databases", title="扫描 SQLite 数据库", category="workspace", risk_level="read")
     def list_databases(
-        include_hidden: bool = False, as_tree: bool = False
+        include_hidden: bool = False,
+        as_tree: bool = False,
+        force_refresh: bool = False,
     ) -> dict[str, Any]:
-        """[只读] 扫描工作根目录下的所有多级 SQLite 数据库（*.db / *.sqlite / *.sqlite3）。
+        """[只读] 扫描工作根目录下的所有多级 SQLite 数据库（*.db / *.sqlite / *.sqlite3，内置短缓存提速）。
 
         参数：
         - include_hidden: 是否包含隐藏目录或系统库
-        - as_tree: 为 True 时同时返回按目录组织的树形结构
+        - as_tree: 为 True 时同时返回按目录组织的树形结构（复用单次扫描，零重复扫盘）
+        - force_refresh: 为 True 时跳过短缓存强制重扫磁盘
         """
-        items = eng.scan_databases(include_hidden=include_hidden)
+        items = eng.scan_databases(include_hidden=include_hidden, force_refresh=force_refresh)
         res: dict[str, Any] = {
             "workspace_root": str(eng.workspace_root),
             "total": len(items),
             "items": items,
         }
         if as_tree:
-            res["tree"] = eng.build_database_tree(include_hidden=include_hidden)
+            res["tree"] = eng.build_database_tree(include_hidden=include_hidden, dbs=items)
         return res
 
     @_tool("list_tables", title="列出数据库业务表", category="workspace", risk_level="read")
-    def list_tables(db_path: str, include_internal: bool = False) -> dict[str, Any]:
-        """[只读] 列出指定 SQLite 数据库中的所有表（自动附带 RTDB 中文表名与行数）。
+    def list_tables(
+        db_path: str,
+        include_internal: bool = False,
+        exact_counts: bool = False,
+    ) -> dict[str, Any]:
+        """[只读] 列出指定 SQLite 数据库中的所有表（自动附带 RTDB 中文表名；大库默认秒级返回）。
 
         参数：
         - db_path: 相对工作根目录的数据库路径（例如 realtime/scada/analog.db）
         - include_internal: 是否包含 sqlite_* / rtdb_schema_* 等内部表
+        - exact_counts: 对超过 16MB 的大库是否强制执行全表 COUNT(*)（默认 False，优先用统计表避免卡顿）
         """
-        items = eng.list_db_tables(db_path, include_internal=include_internal)
+        items = eng.list_db_tables(
+            db_path, include_internal=include_internal, exact_counts=exact_counts
+        )
         return {"db_path": db_path, "total": len(items), "items": items}
 
     @_tool("describe_table", title="查看表结构与中文列说明", category="workspace", risk_level="read")
@@ -981,7 +1028,7 @@ def create_mcp_server(
 
     # ==================== 8. MCP 只读上下文资源 (Resources) ====================
 
-    @mcp.resource("formula://meta")
+    @_resource("formula://meta")
     def resource_meta() -> str:
         """当前 Formula Studio 工作区路径、公式库位置、工具前缀、只读模式与消息总线状态。"""
         data = {
@@ -997,12 +1044,12 @@ def create_mcp_server(
         }
         return json.dumps(data, ensure_ascii=False, indent=2)
 
-    @mcp.resource("formula://dashboard")
+    @_resource("formula://dashboard")
     def resource_dashboard() -> str:
         """大屏总览聚合实时态势快照 JSON。"""
         return json.dumps(get_dashboard_snapshot(), ensure_ascii=False, indent=2)
 
-    @mcp.resource("formula://formulas")
+    @_resource("formula://formulas")
     def resource_formulas() -> str:
         """当前全部公式摘要清单 JSON。"""
         items = [
@@ -1022,12 +1069,12 @@ def create_mcp_server(
         ]
         return json.dumps({"total": len(items), "items": items}, ensure_ascii=False, indent=2)
 
-    @mcp.resource("formula://dependencies")
+    @_resource("formula://dependencies")
     def resource_dependencies() -> str:
         """全站公式读写血缘拓扑与写冲突/优先级倒挂/循环依赖诊断报告 JSON。"""
         return json.dumps(eng.analyze_dependencies(only_enabled=False), ensure_ascii=False, indent=2)
 
-    @mcp.resource("formula://templates")
+    @_resource("formula://templates")
     def resource_templates() -> str:
         """公式模板库目录 JSON（内置 8 套高频模板及自定义模板）。"""
         return json.dumps(list_templates(), ensure_ascii=False, indent=2)

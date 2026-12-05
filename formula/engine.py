@@ -173,6 +173,9 @@ class FormulaEngine:
         self.change_tol: float = max(0.0, float(change_tol))
         self._calc_lock = threading.RLock()
         self._event_lock = threading.Lock()
+        self._db_scan_lock = threading.Lock()
+        self._db_scan_cache: dict[bool, tuple[float, list[dict[str, Any]]]] = {}
+        self._db_scan_ttl_s: float = 10.0
         self._event_seq: int = 0
         self._event_log: deque[dict[str, Any]] = deque(maxlen=120)
 
@@ -243,14 +246,52 @@ class FormulaEngine:
 
     # -------------------- 多级目录 SQLite 浏览代理 --------------------
 
-    def scan_databases(self, *, include_hidden: bool = False) -> list[dict[str, Any]]:
-        return scan_databases(self.workspace_root, include_hidden=include_hidden)
+    def scan_databases(
+        self, *, include_hidden: bool = False, force_refresh: bool = False
+    ) -> list[dict[str, Any]]:
+        """扫描工作根目录下的 SQLite 数据库（带 10s 线程安全短缓存，避免高频重复扫盘）。"""
+        key = bool(include_hidden)
+        now = time.monotonic()
+        if not force_refresh:
+            with self._db_scan_lock:
+                cached = self._db_scan_cache.get(key)
+                if cached is not None and (now - cached[0]) < self._db_scan_ttl_s:
+                    return [dict(item) for item in cached[1]]
+        items = scan_databases(self.workspace_root, include_hidden=key)
+        with self._db_scan_lock:
+            self._db_scan_cache[key] = (time.monotonic(), [dict(item) for item in items])
+        return items
 
-    def build_database_tree(self, *, include_hidden: bool = False) -> dict[str, Any]:
-        return build_database_tree(self.workspace_root, include_hidden=include_hidden)
+    def build_database_tree(
+        self,
+        *,
+        include_hidden: bool = False,
+        force_refresh: bool = False,
+        dbs: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """构建多级数据库目录树（优先复用 scan_databases 缓存结果，杜绝双倍扫盘）。"""
+        resolved_dbs = (
+            dbs
+            if dbs is not None
+            else self.scan_databases(include_hidden=include_hidden, force_refresh=force_refresh)
+        )
+        return build_database_tree(
+            self.workspace_root, include_hidden=include_hidden, dbs=resolved_dbs
+        )
 
-    def list_db_tables(self, db_path: str, *, include_internal: bool = False) -> list[dict[str, Any]]:
-        return list_tables(self.workspace_root, db_path, include_internal=include_internal)
+    def list_db_tables(
+        self,
+        db_path: str,
+        *,
+        include_internal: bool = False,
+        exact_counts: bool = False,
+    ) -> list[dict[str, Any]]:
+        return list_tables(
+            self.workspace_root,
+            db_path,
+            include_internal=include_internal,
+            exact_counts=exact_counts,
+        )
 
     def describe_db_table(self, db_path: str, table_name: str) -> dict[str, Any]:
         return describe_table(self.workspace_root, db_path, table_name)

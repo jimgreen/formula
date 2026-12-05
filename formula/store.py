@@ -198,6 +198,8 @@ CREATE INDEX IF NOT EXISTS idx_formula_define_type ON sys_formula_define(formula
 CREATE INDEX IF NOT EXISTS idx_formula_define_app ON sys_formula_define(target_app, enabled, compute_order);
 CREATE INDEX IF NOT EXISTS idx_formula_history_fid_time ON formula_calc_history(formula_id, epoch_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_formula_history_time ON formula_calc_history(epoch_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_formula_history_perf ON formula_calc_history(history_id DESC, formula_id, duration_ms, status, run_at);
+CREATE INDEX IF NOT EXISTS idx_formula_history_fid_hid ON formula_calc_history(formula_id, history_id DESC);
 CREATE INDEX IF NOT EXISTS idx_formula_version_fid_no ON formula_version_history(formula_id, version_no DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_time ON sys_audit_log(epoch_ms DESC, audit_id DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action ON sys_audit_log(action, epoch_ms DESC);
@@ -230,6 +232,8 @@ class FormulaStore:
         self.history_limit_per_formula = max(20, int(history_limit_per_formula))
         self._rev_lock = threading.Lock()
         self._ai_write_lock = threading.RLock()
+        self._perf_cache_lock = threading.Lock()
+        self._perf_cache: dict[tuple[float | None, int, str], tuple[int, float, dict[str, Any]]] = {}
         self._revision: int = 1
         self.initialize()
 
@@ -1345,19 +1349,20 @@ class FormulaStore:
                         fids_to_prune.add(fid)
 
                 for fid in fids_to_prune:
-                    conn.execute(
+                    cutoff_row = conn.execute(
                         """
-                        DELETE FROM formula_calc_history
+                        SELECT history_id FROM formula_calc_history
                         WHERE formula_id = ?
-                          AND history_id NOT IN (
-                              SELECT history_id FROM formula_calc_history
-                              WHERE formula_id = ?
-                              ORDER BY history_id DESC
-                              LIMIT ?
-                          )
+                        ORDER BY history_id DESC
+                        LIMIT 1 OFFSET ?
                         """,
-                        (fid, fid, self.history_limit_per_formula),
-                    )
+                        (fid, self.history_limit_per_formula),
+                    ).fetchone()
+                    if cutoff_row is not None:
+                        conn.execute(
+                            "DELETE FROM formula_calc_history WHERE formula_id = ? AND history_id <= ?",
+                            (fid, int(cutoff_row["history_id"])),
+                        )
         finally:
             conn.close()
         self.bump_revision()
@@ -1891,9 +1896,22 @@ class FormulaStore:
         threshold_ms: float | None = None,
         limit: int = 100,
         sort_by: str = "p95_ms",
+        max_samples: int = 5000,
     ) -> dict[str, Any]:
-        """聚合全站公式的计算耗时统计（均值 / P50 / P95 / 最大 / 慢计算次数与占比）。"""
+        """聚合全站公式的计算耗时统计（走覆盖索引 + 最近样本上限 + 版本化短缓存，避免全表扫大 JSON 页）。"""
         thr = self.get_slow_threshold_ms() if threshold_ms is None else max(0.5, float(threshold_ms))
+        safe_limit = max(1, int(limit))
+        cache_key = (round(thr, 3), safe_limit, str(sort_by))
+        cur_rev = self.revision
+        now = time.monotonic()
+        with self._perf_cache_lock:
+            cached = self._perf_cache.get(cache_key)
+            if cached is not None and cached[0] == cur_rev and (now - cached[1]) < 1.5:
+                return {
+                    "summary": dict(cached[2]["summary"]),
+                    "items": [dict(x) for x in cached[2]["items"]],
+                }
+
         formulas = self.list_formulas()
         conn = self._connect()
         try:
@@ -1903,7 +1921,9 @@ class FormulaStore:
                 FROM formula_calc_history
                 WHERE duration_ms IS NOT NULL
                 ORDER BY history_id DESC
-                """
+                LIMIT ?
+                """,
+                (max(500, int(max_samples)),),
             ).fetchall()
         finally:
             conn.close()
@@ -2001,7 +2021,16 @@ class FormulaStore:
             "global_p95_ms": round(self._percentile(all_sorted, 0.95), 3) if all_sorted else 0.0,
             "global_max_ms": round(all_sorted[-1], 3) if all_sorted else 0.0,
         }
-        return {"summary": summary, "items": items[: max(1, int(limit))]}
+        result = {"summary": summary, "items": items[:safe_limit]}
+        with self._perf_cache_lock:
+            if len(self._perf_cache) > 32:
+                self._perf_cache.clear()
+            self._perf_cache[cache_key] = (
+                cur_rev,
+                time.monotonic(),
+                {"summary": dict(summary), "items": [dict(x) for x in result["items"]]},
+            )
+        return result
 
 
     # -------------------- 常用公式模板库管理 --------------------

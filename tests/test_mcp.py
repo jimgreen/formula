@@ -356,3 +356,83 @@ def test_mcp_read_only_mode_and_custom_prefix(tmp_path: Path):
                 assert err_c is True and "只读保护模式" in str(msg_c)
 
     asyncio.run(_run())
+
+
+def test_mcp_async_nonblocking_and_large_db_fast_path(tmp_path: Path, monkeypatch):
+    """验证 MCP 全部工具已异步卸载、支持并发无阻塞调用，且大库默认跳过全表 COUNT(*)。"""
+    from formula import sqlite_io
+
+    app = _make_mcp_app(tmp_path)
+
+    # 1. 确认所有已注册 MCP 工具均为协程包装（不在主事件循环中同步阻塞）
+    mcp_obj = app.state.mcp
+    registered_tools = mcp_obj._tool_manager.list_tools()
+    assert len(registered_tools) >= 36
+    assert all(t.is_async for t in registered_tools)
+
+    # 2. 模拟大库阈值（设为 1 字节），验证 list_tables 快速跳过全表 COUNT(*) 且 exact_counts=True 仍可精确计数
+    monkeypatch.setattr(sqlite_io, "_LARGE_DB_FAST_THRESHOLD_BYTES", 1)
+    sqlite_io._TABLE_LIST_CACHE.clear()
+
+    async def _run():
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                # 并发发起 8 路 MCP 工具调用，验证事件循环非阻塞与缓存共享安全
+                tasks = [
+                    _mcp_rpc(
+                        client,
+                        "/mcp",
+                        "tools/call",
+                        {"name": "formula_list_databases", "arguments": {"as_tree": True}},
+                        req_id=100 + i,
+                    )
+                    for i in range(4)
+                ] + [
+                    _mcp_rpc(
+                        client,
+                        "/mcp",
+                        "tools/call",
+                        {
+                            "name": "formula_list_tables",
+                            "arguments": {"db_path": "sub/nested/demo.db", "exact_counts": False},
+                        },
+                        req_id=200 + i,
+                    )
+                    for i in range(2)
+                ] + [
+                    _mcp_rpc(
+                        client,
+                        "/mcp",
+                        "tools/call",
+                        {"name": "formula_get_performance_stats", "arguments": {}},
+                        req_id=300 + i,
+                    )
+                    for i in range(2)
+                ]
+                results = await asyncio.gather(*tasks)
+                for res in results:
+                    err, data = _parse_tool_result(res)
+                    assert not err, data
+
+                # 验证快速模式在大库无 sqlite_stat1 时返回 -1（跳过全表 COUNT）
+                fast_err, fast_tbl = _parse_tool_result(results[4])
+                assert not fast_err
+                assert fast_tbl["items"][0]["row_count"] == -1
+
+                # 验证 exact_counts=True 时仍能精确返回行数 1
+                exact_rpc = await _mcp_rpc(
+                    client,
+                    "/mcp",
+                    "tools/call",
+                    {
+                        "name": "formula_list_tables",
+                        "arguments": {"db_path": "sub/nested/demo.db", "exact_counts": True},
+                    },
+                    req_id=401,
+                )
+                exact_err, exact_tbl = _parse_tool_result(exact_rpc)
+                assert not exact_err
+                assert exact_tbl["items"][0]["row_count"] == 1
+
+    asyncio.run(_run())

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,14 @@ from .config import ALLOWED_DB_SUFFIXES, normalize_relative_db_path, resolve_db_
 
 # 与原平台 CTHFormulaCalc::ModifyCalcValue 一致的计算值质量位掩码 (1 << (15 - 1))
 MENU_STATE_YC_CALC_MASK = 1 << (15 - 1)
+
+# 大库快速元信息阈值：超过该体积时默认跳过全表 SELECT COUNT(*) 防止 GB 级库卡死
+_LARGE_DB_FAST_THRESHOLD_BYTES = 16 * 1024 * 1024
+_TABLE_LIST_CACHE_TTL_S = 15.0
+_TABLE_LIST_CACHE_LOCK = threading.Lock()
+_TABLE_LIST_CACHE: dict[
+    tuple[str, bool, bool], tuple[float, int, int, list[dict[str, Any]]]
+] = {}
 
 _INTERNAL_TABLE_PREFIXES = (
     "sqlite_",
@@ -269,52 +278,62 @@ def scan_databases(
     include_hidden: bool = False,
     exclude_paths: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """递归扫描工作根目录下所有 SQLite 数据库文件（支持任意多级子目录）。"""
+    """递归扫描工作根目录下所有 SQLite 数据库文件（采用 os.scandir 复用目录项 stat 加速）。"""
     root = workspace_root.resolve()
     if not root.exists():
         return []
     excluded = exclude_paths or set()
     items: list[dict[str, Any]] = []
 
-    for dirpath, dirnames, filenames in os.walk(root):
-        if not include_hidden:
-            dirnames[:] = sorted(
-                d for d in dirnames if not d.startswith(".") and d not in _IGNORED_DIR_NAMES
-            )
-        else:
-            dirnames.sort()
-
-        for fname in sorted(filenames):
-            if not include_hidden and fname.startswith("."):
+    def _walk(cur_dir: Path, rel_prefix: str, depth: int) -> None:
+        try:
+            with os.scandir(cur_dir) as it:
+                entries = list(it)
+        except OSError:
+            return
+        subdirs: list[tuple[str, Path]] = []
+        for entry in entries:
+            name = entry.name
+            if not include_hidden and name.startswith("."):
                 continue
-            low = fname.lower()
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir:
+                if not include_hidden and name in _IGNORED_DIR_NAMES:
+                    continue
+                subdirs.append((name, Path(entry.path)))
+                continue
+            low = name.lower()
             if not low.endswith(ALLOWED_DB_SUFFIXES):
                 continue
-            full = Path(dirpath) / fname
-            try:
-                rel = full.relative_to(root).as_posix()
-            except ValueError:
-                continue
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
             if rel in excluded:
                 continue
             try:
-                stat = full.stat()
-                size_bytes = stat.st_size
-                mtime = stat.st_mtime
+                st = entry.stat(follow_symlinks=False)
+                size_bytes = st.st_size
+                mtime = st.st_mtime
             except OSError:
                 size_bytes = 0
                 mtime = 0.0
-            parts = rel.split("/")
             items.append(
                 {
                     "path": rel,
-                    "name": fname,
-                    "dir": "/".join(parts[:-1]),
-                    "depth": len(parts) - 1,
+                    "name": name,
+                    "dir": rel_prefix,
+                    "depth": depth,
                     "size_bytes": size_bytes,
                     "mtime": mtime,
                 }
             )
+        subdirs.sort(key=lambda pair: pair[0].lower())
+        for dname, dpath in subdirs:
+            next_prefix = f"{rel_prefix}/{dname}" if rel_prefix else dname
+            _walk(dpath, next_prefix, depth + 1)
+
+    _walk(root, "", 0)
     items.sort(key=lambda x: x["path"].lower())
     return items
 
@@ -324,9 +343,11 @@ def build_database_tree(
     *,
     include_hidden: bool = False,
     exclude_paths: set[str] | None = None,
+    dbs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """将工作区所有数据库组装为可折叠的多级目录树结构。"""
-    dbs = scan_databases(workspace_root, include_hidden=include_hidden, exclude_paths=exclude_paths)
+    """将工作区所有数据库组装为可折叠的多级目录树结构（支持复用已扫描列表避免重复扫盘）。"""
+    if dbs is None:
+        dbs = scan_databases(workspace_root, include_hidden=include_hidden, exclude_paths=exclude_paths)
     root_node: dict[str, Any] = {
         "type": "dir",
         "name": workspace_root.resolve().name or str(workspace_root),
@@ -374,16 +395,59 @@ def build_database_tree(
     return root_node
 
 
+def _read_sqlite_stat1_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """尝试从 sqlite_stat1 零扫表读取各表估算行数（不存在时返回空字典）。"""
+    counts: dict[str, int] = {}
+    try:
+        has_stat1 = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_stat1'"
+        ).fetchone()
+        if not has_stat1:
+            return counts
+        for tbl, stat in conn.execute("SELECT tbl, stat FROM sqlite_stat1").fetchall():
+            if not tbl or tbl in counts or not stat:
+                continue
+            head = str(stat).split(" ", 1)[0]
+            if head.isdigit():
+                counts[str(tbl)] = int(head)
+    except sqlite3.Error:
+        pass
+    return counts
+
+
 def list_tables(
     workspace_root: Path,
     db_path: str,
     *,
     include_internal: bool = False,
+    exact_counts: bool = False,
 ) -> list[dict[str, Any]]:
-    """列出指定 SQLite 库内的业务表（自动融合 rtdb_schema_tables 的中文表名）。"""
+    """列出指定 SQLite 库内的业务表（自动融合 rtdb_schema_tables 的中文表名，大库跳过全表 COUNT 提速）。"""
     abs_path = resolve_db_path(db_path, workspace_root)
     if not abs_path.exists():
         raise FileNotFoundError(f"数据库文件不存在: {db_path}")
+
+    try:
+        st = abs_path.stat()
+        mtime_ns = st.st_mtime_ns
+        size_bytes = st.st_size
+    except OSError:
+        mtime_ns = 0
+        size_bytes = 0
+
+    is_large_db = size_bytes > _LARGE_DB_FAST_THRESHOLD_BYTES
+    effective_exact = exact_counts or (not is_large_db)
+    cache_key = (str(abs_path), bool(include_internal), bool(effective_exact))
+    now = time.monotonic()
+    with _TABLE_LIST_CACHE_LOCK:
+        cached = _TABLE_LIST_CACHE.get(cache_key)
+        if (
+            cached is not None
+            and (now - cached[0]) < _TABLE_LIST_CACHE_TTL_S
+            and cached[1] == mtime_ns
+            and cached[2] == size_bytes
+        ):
+            return [dict(item) for item in cached[3]]
 
     conn = _connect_readonly(abs_path)
     try:
@@ -403,14 +467,19 @@ def list_tables(
             except sqlite3.Error:
                 pass
 
+        stat1_counts = {} if effective_exact else _read_sqlite_stat1_counts(conn)
+
         result: list[dict[str, Any]] = []
         for tname in table_names:
             if not include_internal and tname.startswith(_INTERNAL_TABLE_PREFIXES):
                 continue
-            try:
-                cnt = conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(tname)}").fetchone()[0]
-            except sqlite3.Error:
-                cnt = -1
+            if effective_exact:
+                try:
+                    cnt = conn.execute(f"SELECT COUNT(*) FROM {_quote_ident(tname)}").fetchone()[0]
+                except sqlite3.Error:
+                    cnt = -1
+            else:
+                cnt = stat1_counts.get(tname, -1)
             result.append(
                 {
                     "name": tname,
@@ -418,9 +487,14 @@ def list_tables(
                     "row_count": cnt,
                 }
             )
-        return result
     finally:
         conn.close()
+
+    with _TABLE_LIST_CACHE_LOCK:
+        if len(_TABLE_LIST_CACHE) > 256:
+            _TABLE_LIST_CACHE.clear()
+        _TABLE_LIST_CACHE[cache_key] = (time.monotonic(), mtime_ns, size_bytes, [dict(x) for x in result])
+    return result
 
 
 def describe_table(workspace_root: Path, db_path: str, table_name: str) -> dict[str, Any]:
@@ -537,15 +611,32 @@ def query_table_rows(
         "rowid" if c == "_rowid_" else _quote_ident(c) for c in pk_cols
     )
 
+    try:
+        size_bytes = abs_path.stat().st_size
+    except OSError:
+        size_bytes = 0
+    fast_large_page = (not kw) and (size_bytes > _LARGE_DB_FAST_THRESHOLD_BYTES)
+
     conn = _connect_readonly(abs_path)
     try:
-        total = conn.execute(
-            f"SELECT COUNT(*) FROM {_quote_ident(table_name)}{where_sql}", params
-        ).fetchone()[0]
-        raw_rows = conn.execute(
-            f"SELECT {select_sql} FROM {_quote_ident(table_name)}{where_sql}{order_sql} LIMIT ? OFFSET ?",
-            [*params, page_size, offset],
-        ).fetchall()
+        if fast_large_page:
+            raw_plus = conn.execute(
+                f"SELECT {select_sql} FROM {_quote_ident(table_name)}{order_sql} LIMIT ? OFFSET ?",
+                [page_size + 1, offset],
+            ).fetchall()
+            has_more = len(raw_plus) > page_size
+            raw_rows = raw_plus[:page_size]
+            est = _read_sqlite_stat1_counts(conn).get(table_name)
+            min_total = offset + len(raw_rows) + (1 if has_more else 0)
+            total = max(est, min_total) if (est is not None and est > 0) else min_total
+        else:
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM {_quote_ident(table_name)}{where_sql}", params
+            ).fetchone()[0]
+            raw_rows = conn.execute(
+                f"SELECT {select_sql} FROM {_quote_ident(table_name)}{where_sql}{order_sql} LIMIT ? OFFSET ?",
+                [*params, page_size, offset],
+            ).fetchall()
 
         keys = (["_rowid_"] if uses_rowid else []) + col_names
         rows: list[dict[str, Any]] = []
