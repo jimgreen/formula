@@ -160,6 +160,7 @@ class FormulaEngine:
         workspace_root: str | Path | None = None,
         *,
         workspace: str | Path | None = None,
+        runtime: str | None = None,
         scene: str | None = None,
         history_limit_per_formula: int = 500,
         db_writer: Callable[..., VectorWriteResult] | None = None,
@@ -169,6 +170,7 @@ class FormulaEngine:
             workspace_root=workspace_root,
             formula_db=formula_db,
             workspace=workspace,
+            runtime=runtime,
             scene=scene,
         )
         self.store = FormulaStore(
@@ -193,6 +195,10 @@ class FormulaEngine:
     @property
     def workspace(self) -> Path:
         return self.config.workspace_root
+
+    @property
+    def runtime(self) -> str:
+        return self.config.runtime
 
     @property
     def scene(self) -> str:

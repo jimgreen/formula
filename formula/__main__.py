@@ -8,15 +8,39 @@ from pathlib import Path
 
 import uvicorn
 
+from . import config as cfg
 from .app import create_app
-from .config import DEFAULT_HOST, DEFAULT_PORT, add_workspace_scene_args
+
+
+def resolve_bind_host_port(
+    host: str | None = None,
+    port: int | None = None,
+    *,
+    service: str = "web",
+) -> tuple[str, int]:
+    """解析最终监听地址与端口：CLI 显式参数 > 环境变量 > config.py；显式 port=0 原样保留。"""
+    bind_host = cfg.get_host(host)
+    if port == 0 and not isinstance(port, bool):
+        bind_port = 0
+    else:
+        bind_port = cfg.get_port(service, override=port)
+    return bind_host, bind_port
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="启动公式定义与监视 Web 工作台")
-    parser.add_argument("--host", default=DEFAULT_HOST, help=f"监听地址（默认 {DEFAULT_HOST}）")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"监听端口（默认 {DEFAULT_PORT}）")
-    add_workspace_scene_args(parser)
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="服务监听地址（未指定时读取 config.HOST）",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help='服务监听端口（未指定时读取 config.PORTS["web"]）',
+    )
+    cfg.add_workspace_scene_args(parser)
     parser.add_argument(
         "--no-scheduler",
         action="store_true",
@@ -55,9 +79,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_arg_parser().parse_args(argv)
+    bind_host, bind_port = resolve_bind_host_port(args.host, args.port, service="web")
     app = create_app(
         formula_db=Path(args.formula_db) if args.formula_db else None,
         workspace=Path(args.workspace) if args.workspace else None,
+        runtime=args.runtime,
         scene=args.scene,
         enable_scheduler=not args.no_scheduler,
         scheduler_tick=args.tick,
@@ -66,7 +92,7 @@ def main(argv: list[str] | None = None) -> None:
         mcp_read_only=bool(args.mcp_read_only),
         mcp_tool_prefix=args.mcp_tool_prefix,
     )
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    uvicorn.run(app, host=bind_host, port=bind_port, log_level="info")
 
 
 if __name__ == "__main__":

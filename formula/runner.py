@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     engine = FormulaEngine(
         formula_db=Path(args.formula_db) if args.formula_db else None,
         workspace=Path(args.workspace) if args.workspace else None,
+        runtime=args.runtime,
         scene=args.scene,
     )
 
@@ -47,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, _handle_stop)
         signal.signal(signal.SIGTERM, _handle_stop)
         print(
-            f"[formula.runner] 周期计算守护已启动 | workspace={engine.workspace_root} | scene={engine.scene} | formula_db={engine.formula_db}",
+            f"[formula.runner] 周期计算守护已启动 | workspace={engine.workspace_root} | runtime={engine.runtime} | scene={engine.scene} | formula_db={engine.formula_db}",
             flush=True,
         )
         try:

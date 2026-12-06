@@ -2,6 +2,123 @@
  * Formula Studio 前端主控脚本（零外部依赖 ES6）
  * ========================================================================== */
 
+/** 旧版内网浏览器（Chrome/Edge < 98）structuredClone 兜底（支持循环引用与内置对象）。 */
+if (typeof globalThis.structuredClone !== "function") {
+  globalThis.structuredClone = function structuredCloneFallback(value, seen = new WeakMap()) {
+    if (value === null || typeof value !== "object") return value;
+    if (seen.has(value)) return seen.get(value);
+    if (value instanceof Date) return new Date(value.getTime());
+    if (value instanceof RegExp) return new RegExp(value.source, value.flags);
+    if (ArrayBuffer.isView(value)) {
+      return new value.constructor(
+        value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
+      );
+    }
+    if (value instanceof ArrayBuffer) return value.slice(0);
+    if (Array.isArray(value)) {
+      const arr = [];
+      seen.set(value, arr);
+      for (let i = 0; i < value.length; i += 1) {
+        arr[i] = structuredCloneFallback(value[i], seen);
+      }
+      return arr;
+    }
+    if (value instanceof Map) {
+      const map = new Map();
+      seen.set(value, map);
+      value.forEach((v, k) => {
+        map.set(structuredCloneFallback(k, seen), structuredCloneFallback(v, seen));
+      });
+      return map;
+    }
+    if (value instanceof Set) {
+      const set = new Set();
+      seen.set(value, set);
+      value.forEach((v) => {
+        set.add(structuredCloneFallback(v, seen));
+      });
+      return set;
+    }
+    const out = {};
+    seen.set(value, out);
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = structuredCloneFallback(v, seen);
+    }
+    return out;
+  };
+}
+
+/** 生成兼容非 HTTPS 局域网 HTTP 环境的标准 RFC4122 v4 UUID。 */
+function safeRandomUUID() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** 兼容非 HTTPS 局域网 HTTP 与原生模态 <dialog open>（Top Layer）的统一剪贴板写入。 */
+async function safeCopyText(value) {
+  const text = String(value ?? "");
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === "function"
+  ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* 非安全上下文或权限受限时回退至同步选区复制 */
+    }
+  }
+  const openDialogs = document.querySelectorAll("dialog[open]");
+  const host = openDialogs.length ? openDialogs[openDialogs.length - 1] : document.body;
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "0";
+  ta.style.left = "-9999px";
+  ta.style.opacity = "0";
+  ta.style.pointerEvents = "none";
+  host.appendChild(ta);
+  try {
+    ta.focus({ preventScroll: true });
+  } catch {
+    ta.focus();
+  }
+  ta.select();
+  try {
+    ta.setSelectionRange(0, text.length);
+  } catch {}
+  let copied = false;
+  const onCopy = (event) => {
+    if (event.clipboardData) {
+      event.clipboardData.setData("text/plain", text);
+      event.preventDefault();
+      copied = true;
+    }
+  };
+  document.addEventListener("copy", onCopy);
+  try {
+    copied = document.execCommand("copy") || copied;
+  } catch {
+    /* 忽略同步复制异常 */
+  }
+  document.removeEventListener("copy", onCopy);
+  ta.remove();
+  return copied;
+}
+
 function resolveViewFromPath(pathname) {
   if (pathname === "/monitor") return "monitor";
   if (pathname === "/definitions") return "definitions";
@@ -7292,25 +7409,7 @@ function updateAiContextBadge() {
 async function aiCopyText(text, btnEl = null) {
   const s = String(text ?? "");
   if (!s) return false;
-  let ok = false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(s);
-      ok = true;
-    }
-  } catch {}
-  if (!ok) {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = s;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      ok = document.execCommand("copy");
-      ta.remove();
-    } catch {}
-  }
+  const ok = await safeCopyText(s);
   if (ok) {
     if (btnEl && !btnEl.classList.contains("btn-icon-only")) {
       const orig = btnEl.dataset.origLabel || btnEl.textContent;

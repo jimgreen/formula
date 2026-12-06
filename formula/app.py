@@ -235,6 +235,7 @@ def create_app(
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
     enable_scheduler: bool = True,
     scheduler_tick: float = 1.0,
@@ -248,6 +249,7 @@ def create_app(
         formula_db=formula_db,
         workspace_root=workspace_root,
         workspace=workspace,
+        runtime=runtime,
         scene=scene,
     )
     scheduler = FormulaScheduler(engine, tick_seconds=scheduler_tick)
@@ -551,6 +553,7 @@ def create_app(
         return {
             "workspace_root": str(engine.workspace_root),
             "workspace": str(engine.workspace_root),
+            "runtime": engine.runtime,
             "scene": engine.scene,
             "formula_db": str(engine.formula_db),
             "target_apps": engine.store.list_target_apps(),

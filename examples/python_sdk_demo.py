@@ -30,13 +30,15 @@ def main(argv: list[str] | None = None) -> None:
     )
     print("纯表达式计算结果:", res["s"])
 
-    # 2. 连接公式定义库（未指定参数时自动读取 formula/config.py 中的 WORKSPACE 与 SCENE）
+    # 2. 连接公式定义库（未指定参数时自动读取 config.py 中的 WORKSPACE、RUNTIME 与 SCENE）
     engine = FormulaEngine(
         formula_db=Path(args.formula_db) if args.formula_db else None,
         workspace=Path(args.workspace) if args.workspace else None,
+        runtime=args.runtime,
         scene=args.scene,
     )
     print("工作区:", engine.workspace_root)
+    print("运行态:", engine.runtime)
     print("场景:", engine.scene)
     print("公式库:", engine.formula_db)
     print("已发现数据库数量:", len(engine.scan_databases()))

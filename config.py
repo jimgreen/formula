@@ -201,9 +201,9 @@ def build_formula_db_path(
     runtime: str | None = None,
 ) -> Path:
     """根据 workspace、runtime 与 scene 动态推导公式库路径。"""
-    ws = _resolve_workspace_path(workspace) if (workspace is not None and str(workspace).strip()) else get_default_workspace()
-    rt = normalize_subpath(runtime, field_name="runtime") if runtime is not None else get_default_runtime()
-    sc = str(scene).strip() if (scene is not None and str(scene).strip()) else get_default_scene()
+    ws = _resolve_workspace_path(workspace) if (workspace is not None and str(workspace).strip()) else get_workspace()
+    rt = normalize_subpath(runtime, field_name="runtime") if runtime is not None else get_runtime()
+    sc = normalize_subpath(scene, field_name="scene") if (scene is not None and str(scene).strip()) else (get_scene() or get_default_scene())
     base = ws / rt if rt else ws
     return base / sc / "sqldb" / "formula" / "formula.db"
 
@@ -266,30 +266,15 @@ class FormulaConfig:
         runtime: str | None = None,
         scene: str | None = None,
     ) -> "FormulaConfig":
-        """按「显式参数 > 环境变量 > config.py 默认值」优先级构造配置对象。"""
+        """按「显式参数 > configure 覆盖 / 环境变量 > config.py 默认值」优先级构造配置对象。"""
         explicit_ws = workspace if workspace is not None and str(workspace).strip() else workspace_root
-        if explicit_ws is not None and str(explicit_ws).strip():
-            ws = _resolve_workspace_path(explicit_ws)
-        else:
-            env_ws = (
-                os.environ.get("FORMULA_WORKSPACE")
-                or os.environ.get("FORMULA_WORKSPACE_ROOT")
-                or ""
-            ).strip()
-            ws = _resolve_workspace_path(env_ws) if env_ws else get_default_workspace()
-
-        if runtime is not None:
-            rt = normalize_subpath(runtime, field_name="runtime")
-        elif "FORMULA_RUNTIME" in os.environ:
-            rt = normalize_subpath(os.environ.get("FORMULA_RUNTIME"), field_name="runtime")
-        else:
-            rt = get_default_runtime()
+        ws = get_workspace(explicit_ws)
+        rt = get_runtime(runtime)
 
         if scene is not None and str(scene).strip():
-            sc = str(scene).strip()
+            sc = normalize_subpath(scene, field_name="scene")
         else:
-            env_sc = os.environ.get("FORMULA_SCENE", "").strip()
-            sc = env_sc if env_sc else get_default_scene()
+            sc = get_scene() or get_default_scene()
 
         if formula_db is not None and str(formula_db).strip():
             fdb = Path(formula_db)
@@ -298,6 +283,7 @@ class FormulaConfig:
                 (explicit_ws is not None and str(explicit_ws).strip() != "")
                 or (runtime is not None)
                 or (scene is not None and str(scene).strip() != "")
+                or get_config().path_overridden
             )
             env_fdb = "" if has_explicit else os.environ.get("FORMULA_DB_PATH", "").strip()
             fdb = Path(env_fdb) if env_fdb else build_formula_db_path(ws, sc, runtime=rt)
@@ -457,36 +443,37 @@ def get_config() -> RuntimeConfig:
 def get_workspace(override: str | os.PathLike[str] | None = None) -> Path:
     if override is not None and os.fspath(override).strip():
         return _resolve_workspace_path(override)
-    return get_config().workspace
+    return resolve_config().workspace if not get_config().path_overridden else get_config().workspace
 
 
 def get_runtime(override: str | os.PathLike[str] | None = None) -> str:
     if override is not None:
         return normalize_subpath(override, field_name="runtime")
-    return get_config().runtime
+    return resolve_config().runtime if not get_config().path_overridden else get_config().runtime
 
 
 def get_scene(override: str | os.PathLike[str] | None = None) -> str:
     if override is not None:
         return normalize_subpath(override, field_name="scene")
-    return get_config().scene
+    return resolve_config().scene if not get_config().path_overridden else get_config().scene
 
 
 def get_host(override: str | None = None) -> str:
     if override is not None and str(override).strip():
         return normalize_host(override, default=HOST)
-    return get_config().host
+    return resolve_config().host if not get_config().overridden else get_config().host
 
 
 def get_port(service: str | None = None, *, override: int | str | None = None) -> int:
-    base_port = get_config().get_port(service)
+    base_cfg = resolve_config(service=service) if not get_config().overridden else get_config()
+    base_port = base_cfg.get_port(service)
     if override is not None and (not isinstance(override, str) or override.strip()):
         return normalize_port(override, default=base_port)
     return base_port
 
 
 def get_ports() -> dict[str, int]:
-    return get_config().ports_dict
+    return resolve_config().ports_dict if not get_config().overridden else get_config().ports_dict
 
 
 def get_scene_dir(
@@ -494,13 +481,13 @@ def get_scene_dir(
     runtime: str | os.PathLike[str] | None = None,
     scene: str | os.PathLike[str] | None = None,
 ) -> Path:
-    if workspace is None and runtime is None and scene is None:
-        return get_config().scene_dir
     current = get_config()
+    if workspace is None and runtime is None and scene is None:
+        return resolve_config().scene_dir if not current.path_overridden else current.scene_dir
     return RuntimeConfig(
-        workspace=get_workspace(workspace) if workspace is not None else current.workspace,
-        runtime=get_runtime(runtime) if runtime is not None else current.runtime,
-        scene=get_scene(scene) if scene is not None else current.scene,
+        workspace=get_workspace(workspace),
+        runtime=get_runtime(runtime),
+        scene=get_scene(scene),
         host=current.host,
         port=current.port,
         ports=current.ports,

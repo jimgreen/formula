@@ -17,8 +17,22 @@ from formula.engine import FormulaEngine
 
 
 def _clear_formula_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("FORMULA_WORKSPACE", "FORMULA_WORKSPACE_ROOT", "FORMULA_SCENE", "FORMULA_DB_PATH"):
+    for key in (
+        "FORMULA_WORKSPACE",
+        "FORMULA_WORKSPACE_ROOT",
+        "FORMULA_RUNTIME",
+        "FORMULA_RUNTIME_NAME",
+        "FORMULA_SCENE",
+        "FORMULA_SCENE_NAME",
+        "FORMULA_HOST",
+        "FORMULA_PORT",
+        "FORMULA_WEB_PORT",
+        "FORMULA_MCP_HOST",
+        "FORMULA_MCP_PORT",
+        "FORMULA_DB_PATH",
+    ):
         monkeypatch.delenv(key, raising=False)
+    cfg_mod.reset_config(use_env=True)
 
 
 def test_default_config_reads_from_config_module(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -136,3 +150,99 @@ def test_engine_app_runner_and_example_demo_integration(
     assert demo_args.workspace == str(ws)
     assert demo_args.scene == "demo_scene"
     mod.main(["--workspace", str(ws), "--scene", "demo_scene"])
+
+
+def test_dynamic_getters_and_configure_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """未通过 configure() 锁定覆盖时，所有 getter 动态读取最新模块常量与环境变量。"""
+    _clear_formula_env(monkeypatch)
+    ws_dyn = tmp_path / "dyn_ws"
+    monkeypatch.setattr(cfg_mod, "WORKSPACE", str(ws_dyn))
+    monkeypatch.setattr(cfg_mod, "RUNTIME", "simulation")
+    monkeypatch.setattr(cfg_mod, "SCENE", "huashan")
+    monkeypatch.setattr(cfg_mod, "HOST", "0.0.0.0")
+    monkeypatch.setattr(cfg_mod, "PORT", 19879)
+    monkeypatch.setattr(cfg_mod, "PORTS", {"web": 19879, "mcp": 19880})
+
+    assert cfg_mod.get_workspace() == ws_dyn.resolve()
+    assert cfg_mod.get_runtime() == "simulation"
+    assert cfg_mod.get_scene() == "huashan"
+    assert cfg_mod.get_host() == "0.0.0.0"
+    assert cfg_mod.get_port() == 19879
+    assert cfg_mod.get_port("web") == 19879
+    assert cfg_mod.get_port("mcp") == 19880
+    assert cfg_mod.get_ports() == {"web": 19879, "mcp": 19880}
+    assert cfg_mod.get_scene_dir() == (ws_dyn / "simulation" / "huashan").resolve()
+
+    # 环境变量动态覆盖（未锁定 overridden）
+    monkeypatch.setenv("FORMULA_HOST", "127.0.0.2")
+    monkeypatch.setenv("FORMULA_WEB_PORT", "19901")
+    monkeypatch.setenv("FORMULA_MCP_PORT", "19902")
+    assert cfg_mod.get_host() == "127.0.0.2"
+    assert cfg_mod.get_port("web") == 19901
+    assert cfg_mod.get_port("mcp") == 19902
+
+    # configure() 锁定覆盖后保持锁定，reset_config() 后恢复动态读取
+    ws_locked = tmp_path / "locked_ws"
+    try:
+        cfg_mod.configure(
+            workspace=ws_locked,
+            runtime="locked_rt",
+            scene="locked_sc",
+            host="10.0.0.8",
+            port=28879,
+            service="web",
+        )
+        assert cfg_mod.get_workspace() == ws_locked.resolve()
+        assert cfg_mod.get_runtime() == "locked_rt"
+        assert cfg_mod.get_scene() == "locked_sc"
+        assert cfg_mod.get_host() == "10.0.0.8"
+        assert cfg_mod.get_port("web") == 28879
+    finally:
+        cfg_mod.reset_config(use_env=True)
+    assert cfg_mod.get_workspace() == ws_dyn.resolve()
+    assert cfg_mod.get_host() == "127.0.0.2"
+
+
+def test_web_and_mcp_host_port_defaults_cli_override_and_port_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """验证 Web 与 MCP 入口默认从 config.py 获取 host/port/runtime，支持 CLI 覆盖及 port=0 兼容。"""
+    _clear_formula_env(monkeypatch)
+    monkeypatch.setattr(cfg_mod, "HOST", "0.0.0.0")
+    monkeypatch.setattr(cfg_mod, "PORTS", {"web": 18879, "mcp": 18880})
+    monkeypatch.setattr(cfg_mod, "PORT", 18879)
+
+    # 1. Web CLI 默认值为 None，解析时动态读取 config.py
+    web_args = web_main.build_arg_parser().parse_args([])
+    assert web_args.host is None
+    assert web_args.port is None
+    assert web_args.runtime is None
+    assert web_main.resolve_bind_host_port(web_args.host, web_args.port, service="web") == ("0.0.0.0", 18879)
+
+    # Web CLI 显式 port=0 原样保留，不触发 ValueError
+    web_zero = web_main.build_arg_parser().parse_args(["--host", "127.0.0.1", "--port", "0", "--runtime", "sim"])
+    assert web_zero.port == 0
+    assert web_zero.runtime == "sim"
+    assert web_main.resolve_bind_host_port(web_zero.host, web_zero.port, service="web") == ("127.0.0.1", 0)
+
+    # 2. MCP CLI 默认值为 None，create_mcp_server 默认读取 config.py 且兼容 port=0
+    mcp_args = mcp_main.build_arg_parser().parse_args([])
+    assert mcp_args.host is None
+    assert mcp_args.port is None
+    assert mcp_args.runtime is None
+    assert mcp_main.resolve_mcp_host_port(mcp_args.host, mcp_args.port) == ("0.0.0.0", 18880)
+
+    ws = tmp_path / "mcp_ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    mcp_srv_default = mcp_main.create_mcp_server(workspace=ws, runtime="sim_rt", scene="sim_sc")
+    assert mcp_srv_default.settings.host == "0.0.0.0"
+    assert mcp_srv_default.settings.port == 18880
+
+    mcp_srv_zero = mcp_main.create_mcp_server(workspace=ws, host="127.0.0.1", port=0)
+    assert mcp_srv_zero.settings.host == "127.0.0.1"
+    assert mcp_srv_zero.settings.port == 0
+
+    # 3. create_app 透传 runtime 并正确构造公式库路径
+    app = create_app(workspace=ws, runtime="sim_rt", scene="sim_sc", enable_scheduler=False, enable_mcp=False)
+    assert app.state.engine.runtime == "sim_rt"
+    assert app.state.engine.formula_db == (ws / "sim_rt" / "sim_sc" / "sqldb" / "formula" / "formula.db").resolve()

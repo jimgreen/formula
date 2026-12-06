@@ -31,7 +31,7 @@ from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from .config import add_workspace_scene_args
+from . import config as cfg
 from .engine import FormulaEngine
 from .message_bus import MessageBusManager
 from .parser import VALID_ROLES, evaluate_expression
@@ -108,6 +108,24 @@ def _make_annotations(risk_level: str, title: str) -> ToolAnnotations:
     )
 
 
+def resolve_mcp_host_port(
+    host: str | None = None,
+    port: int | None = None,
+) -> tuple[str, int]:
+    """解析 MCP 服务监听地址与端口：显式参数 > 环境变量 > config.py；显式 port=0 原样保留。"""
+    if host is not None and str(host).strip():
+        resolved_host = cfg.get_host(host)
+    else:
+        env_mcp_host = os.environ.get("FORMULA_MCP_HOST", "").strip()
+        resolved_host = cfg.normalize_host(env_mcp_host) if env_mcp_host else cfg.get_host()
+
+    if port == 0 and not isinstance(port, bool):
+        resolved_port = 0
+    else:
+        resolved_port = cfg.get_port("mcp", override=port)
+    return resolved_host, resolved_port
+
+
 def create_mcp_server(
     *,
     engine: FormulaEngine | None = None,
@@ -116,11 +134,12 @@ def create_mcp_server(
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
     read_only: bool = False,
     tool_prefix: str = DEFAULT_TOOL_PREFIX,
-    host: str = "127.0.0.1",
-    port: int = 8880,
+    host: str | None = None,
+    port: int | None = None,
     streamable_http_path: str = "/mcp",
     stateless_http: bool = True,
     json_response: bool = True,
@@ -131,11 +150,13 @@ def create_mcp_server(
         formula_db=formula_db,
         workspace_root=workspace_root,
         workspace=workspace,
+        runtime=runtime,
         scene=scene,
     )
     bus_mgr = bus or MessageBusManager(eng)
     sched = scheduler
     prefix = str(tool_prefix or "")
+    resolved_host, resolved_port = resolve_mcp_host_port(host=host, port=port)
 
     sec_settings = (
         TransportSecuritySettings(enable_dns_rebinding_protection=False)
@@ -146,8 +167,8 @@ def create_mcp_server(
     mcp = FastMCP(
         name="Formula Studio",
         instructions=MCP_INSTRUCTIONS,
-        host=host,
-        port=port,
+        host=resolved_host,
+        port=resolved_port,
         streamable_http_path=streamable_http_path,
         stateless_http=stateless_http,
         json_response=json_response,
@@ -1041,6 +1062,7 @@ def create_mcp_server(
         data = {
             "workspace_root": str(eng.workspace_root),
             "workspace": str(eng.workspace_root),
+            "runtime": eng.runtime,
             "scene": eng.scene,
             "formula_db": str(eng.formula_db),
             "tool_prefix": prefix,
@@ -1147,14 +1169,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--host",
-        default=os.environ.get("FORMULA_MCP_HOST", "127.0.0.1"),
-        help="HTTP/SSE 模式监听地址（默认 127.0.0.1）",
+        default=None,
+        help="HTTP/SSE 模式监听地址（未指定时读取 config.HOST）",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=int(os.environ.get("FORMULA_MCP_PORT", "8880")),
-        help="HTTP/SSE 模式监听端口（默认 8880）",
+        default=None,
+        help='HTTP/SSE 模式监听端口（未指定时读取 config.PORTS["mcp"]）',
     )
     parser.add_argument(
         "--path",
@@ -1166,7 +1188,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=os.environ.get("FORMULA_MCP_TOOL_PREFIX", DEFAULT_TOOL_PREFIX),
         help=f"工具名称模块前缀（默认 {DEFAULT_TOOL_PREFIX}）",
     )
-    add_workspace_scene_args(parser)
+    cfg.add_workspace_scene_args(parser)
     parser.add_argument(
         "--read-only",
         action="store_true",
@@ -1181,6 +1203,7 @@ def main(argv: list[str] | None = None) -> None:
     mcp = create_mcp_server(
         formula_db=Path(args.formula_db) if args.formula_db else None,
         workspace=Path(args.workspace) if args.workspace else None,
+        runtime=args.runtime,
         scene=args.scene,
         read_only=bool(args.read_only),
         tool_prefix=args.tool_prefix,

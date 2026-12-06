@@ -1,8 +1,9 @@
 ﻿param(
-    [string]$BindHost = "127.0.0.1",
-    [int]$Port = 8879,
+    [string]$BindHost = "",
+    [Nullable[int]]$Port = $null,
     [Alias("WorkspaceRoot")]
     [string]$Workspace = "",
+    [string]$Runtime = "",
     [string]$Scene = "",
     [string]$FormulaDb = "",
     [switch]$NoScheduler,
@@ -27,14 +28,19 @@ if ($PythonExe) {
     $pyCmd = "python"
 }
 
-$argsList = @(
-    "-m", "formula",
-    "--host", $BindHost,
-    "--port", "$Port"
-)
-# 仅在显式指定时透传参数，未指定则完全使用 formula/config.py 中的 WORKSPACE 与 SCENE
+$argsList = @("-m", "formula")
+# 仅在显式指定时透传参数，未指定则完全使用 config.py 中的默认配置
+if ($BindHost) {
+    $argsList += @("--host", $BindHost)
+}
+if ($null -ne $Port) {
+    $argsList += @("--port", "$Port")
+}
 if ($Workspace) {
     $argsList += @("--workspace", $Workspace)
+}
+if ($Runtime) {
+    $argsList += @("--runtime", $Runtime)
 }
 if ($Scene) {
     $argsList += @("--scene", $Scene)
@@ -52,5 +58,10 @@ if ($McpReadOnly) {
     $argsList += "--mcp-read-only"
 }
 
-Write-Host "Starting Formula Studio ($pyCmd $($pyPrefix -join ' ')) at http://$BindHost`:$Port/" -ForegroundColor Cyan
+$addrHint = if ($BindHost -or ($null -ne $Port)) {
+    "http://$(if ($BindHost) { $BindHost } else { '<config.HOST>' }):$(if ($null -ne $Port) { $Port } else { '<config.PORT>' })/"
+} else {
+    "config.py 默认监听地址与端口"
+}
+Write-Host "Starting Formula Studio ($pyCmd $($pyPrefix -join ' ')) at $addrHint" -ForegroundColor Cyan
 & $pyCmd @pyPrefix @argsList

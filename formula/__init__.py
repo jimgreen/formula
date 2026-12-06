@@ -9,6 +9,7 @@ from .config import (
     DEFAULT_FORMULA_DB,
     DEFAULT_SCENE,
     DEFAULT_WORKSPACE_ROOT,
+    RUNTIME,
     SCENE,
     WORKSPACE,
     FormulaConfig,
@@ -42,6 +43,7 @@ def calc_all(
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
     formula_type: int | None = None,
     target_app: str | None = None,
@@ -53,6 +55,7 @@ def calc_all(
         formula_db=formula_db,
         workspace_root=workspace_root,
         workspace=workspace,
+        runtime=runtime,
         scene=scene,
     )
     return engine.calc_all(
@@ -69,6 +72,7 @@ def calc_formula(
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
     write_back: bool = True,
 ) -> CalcResult:
@@ -77,6 +81,7 @@ def calc_formula(
         formula_db=formula_db,
         workspace_root=workspace_root,
         workspace=workspace,
+        runtime=runtime,
         scene=scene,
     )
     return engine.calc_formula(formula_id, write_back=write_back)
@@ -88,6 +93,7 @@ def calc_by_code(
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
     write_back: bool = True,
 ) -> CalcResult:
@@ -96,6 +102,7 @@ def calc_by_code(
         formula_db=formula_db,
         workspace_root=workspace_root,
         workspace=workspace,
+        runtime=runtime,
         scene=scene,
     )
     return engine.calc_by_code(code, write_back=write_back)
@@ -107,6 +114,7 @@ def preview_formula(
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
     overrides: dict[str, float] | None = None,
 ) -> CalcResult:
@@ -115,6 +123,7 @@ def preview_formula(
         formula_db=formula_db,
         workspace_root=workspace_root,
         workspace=workspace,
+        runtime=runtime,
         scene=scene,
     )
     return engine.preview_formula(target, overrides=overrides)
@@ -134,6 +143,7 @@ __all__ = [
     "FormulaSyntaxError",
     "OperandSnapshot",
     "ParsedFormula",
+    "RUNTIME",
     "SCENE",
     "VALID_ROLES",
     "ValidationResult",
