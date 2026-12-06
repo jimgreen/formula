@@ -31,7 +31,7 @@ from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from .config import DEFAULT_FORMULA_DB, DEFAULT_WORKSPACE_ROOT
+from .config import add_workspace_scene_args
 from .engine import FormulaEngine
 from .message_bus import MessageBusManager
 from .parser import VALID_ROLES, evaluate_expression
@@ -115,6 +115,8 @@ def create_mcp_server(
     bus: MessageBusManager | None = None,
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
+    workspace: str | Path | None = None,
+    scene: str | None = None,
     read_only: bool = False,
     tool_prefix: str = DEFAULT_TOOL_PREFIX,
     host: str = "127.0.0.1",
@@ -125,7 +127,12 @@ def create_mcp_server(
     disable_dns_rebinding_protection: bool = True,
 ) -> FastMCP:
     """构造并注册全部 Formula Studio MCP Tools / Resources / Prompts。"""
-    eng = engine or FormulaEngine(formula_db=formula_db, workspace_root=workspace_root)
+    eng = engine or FormulaEngine(
+        formula_db=formula_db,
+        workspace_root=workspace_root,
+        workspace=workspace,
+        scene=scene,
+    )
     bus_mgr = bus or MessageBusManager(eng)
     sched = scheduler
     prefix = str(tool_prefix or "")
@@ -1030,9 +1037,11 @@ def create_mcp_server(
 
     @_resource("formula://meta")
     def resource_meta() -> str:
-        """当前 Formula Studio 工作区路径、公式库位置、工具前缀、只读模式与消息总线状态。"""
+        """当前 Formula Studio 工作区路径、场景、公式库位置、工具前缀、只读模式与消息总线状态。"""
         data = {
             "workspace_root": str(eng.workspace_root),
+            "workspace": str(eng.workspace_root),
+            "scene": eng.scene,
             "formula_db": str(eng.formula_db),
             "tool_prefix": prefix,
             "read_only": read_only,
@@ -1157,16 +1166,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=os.environ.get("FORMULA_MCP_TOOL_PREFIX", DEFAULT_TOOL_PREFIX),
         help=f"工具名称模块前缀（默认 {DEFAULT_TOOL_PREFIX}）",
     )
-    parser.add_argument(
-        "--workspace-root",
-        default=str(DEFAULT_WORKSPACE_ROOT),
-        help=f"输入/输出 SQLite 数据库工作根目录（默认 {DEFAULT_WORKSPACE_ROOT}）",
-    )
-    parser.add_argument(
-        "--formula-db",
-        default=str(DEFAULT_FORMULA_DB),
-        help=f"公式定义 SQLite 数据库路径（默认 {DEFAULT_FORMULA_DB}）",
-    )
+    add_workspace_scene_args(parser)
     parser.add_argument(
         "--read-only",
         action="store_true",
@@ -1179,8 +1179,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     args = build_arg_parser().parse_args(argv)
     mcp = create_mcp_server(
-        formula_db=Path(args.formula_db),
-        workspace_root=Path(args.workspace_root),
+        formula_db=Path(args.formula_db) if args.formula_db else None,
+        workspace=Path(args.workspace) if args.workspace else None,
+        scene=args.scene,
         read_only=bool(args.read_only),
         tool_prefix=args.tool_prefix,
         host=args.host,

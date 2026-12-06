@@ -234,6 +234,8 @@ def create_app(
     *,
     formula_db: str | Path | None = None,
     workspace_root: str | Path | None = None,
+    workspace: str | Path | None = None,
+    scene: str | None = None,
     enable_scheduler: bool = True,
     scheduler_tick: float = 1.0,
     auth_mode: str | None = None,
@@ -242,7 +244,12 @@ def create_app(
     mcp_tool_prefix: str = "formula_",
 ) -> FastAPI:
     """构造 FastAPI 应用实例，便于生产部署与 pytest 集成测试复用。"""
-    engine = FormulaEngine(formula_db=formula_db, workspace_root=workspace_root)
+    engine = FormulaEngine(
+        formula_db=formula_db,
+        workspace_root=workspace_root,
+        workspace=workspace,
+        scene=scene,
+    )
     scheduler = FormulaScheduler(engine, tick_seconds=scheduler_tick)
     bus = MessageBusManager(engine)
     ai_harness = AgentHarness(engine, scheduler=scheduler, bus=bus)
@@ -543,6 +550,8 @@ def create_app(
     def get_meta(request: Request):
         return {
             "workspace_root": str(engine.workspace_root),
+            "workspace": str(engine.workspace_root),
+            "scene": engine.scene,
             "formula_db": str(engine.formula_db),
             "target_apps": engine.store.list_target_apps(),
             "roles": list(VALID_ROLES),

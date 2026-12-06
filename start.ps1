@@ -1,8 +1,10 @@
 ﻿param(
     [string]$BindHost = "127.0.0.1",
     [int]$Port = 8879,
-    [string]$WorkspaceRoot = "D:\codex\workspace",
-    [string]$FormulaDb = "D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db",
+    [Alias("WorkspaceRoot")]
+    [string]$Workspace = "",
+    [string]$Scene = "",
+    [string]$FormulaDb = "",
     [switch]$NoScheduler,
     [switch]$NoMcp,
     [switch]$McpReadOnly,
@@ -28,10 +30,18 @@ if ($PythonExe) {
 $argsList = @(
     "-m", "formula",
     "--host", $BindHost,
-    "--port", "$Port",
-    "--workspace-root", $WorkspaceRoot,
-    "--formula-db", $FormulaDb
+    "--port", "$Port"
 )
+# 仅在显式指定时透传参数，未指定则完全使用 formula/config.py 中的 WORKSPACE 与 SCENE
+if ($Workspace) {
+    $argsList += @("--workspace", $Workspace)
+}
+if ($Scene) {
+    $argsList += @("--scene", $Scene)
+}
+if ($FormulaDb) {
+    $argsList += @("--formula-db", $FormulaDb)
+}
 if ($NoScheduler) {
     $argsList += "--no-scheduler"
 }
@@ -42,5 +52,5 @@ if ($McpReadOnly) {
     $argsList += "--mcp-read-only"
 }
 
-Write-Host "Starting Formula Studio ($pyCmd $($pyPrefix -join ' ')) at http://$BindHost`:$Port/definitions" -ForegroundColor Cyan
+Write-Host "Starting Formula Studio ($pyCmd $($pyPrefix -join ' ')) at http://$BindHost`:$Port/" -ForegroundColor Cyan
 & $pyCmd @pyPrefix @argsList

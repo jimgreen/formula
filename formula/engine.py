@@ -159,11 +159,18 @@ class FormulaEngine:
         formula_db: str | Path | None = None,
         workspace_root: str | Path | None = None,
         *,
+        workspace: str | Path | None = None,
+        scene: str | None = None,
         history_limit_per_formula: int = 500,
         db_writer: Callable[..., VectorWriteResult] | None = None,
         change_tol: float = 1e-12,
     ) -> None:
-        self.config = FormulaConfig.from_env(workspace_root=workspace_root, formula_db=formula_db)
+        self.config = FormulaConfig.from_env(
+            workspace_root=workspace_root,
+            formula_db=formula_db,
+            workspace=workspace,
+            scene=scene,
+        )
         self.store = FormulaStore(
             self.config.formula_db,
             self.config.workspace_root,
@@ -182,6 +189,14 @@ class FormulaEngine:
     @property
     def workspace_root(self) -> Path:
         return self.config.workspace_root
+
+    @property
+    def workspace(self) -> Path:
+        return self.config.workspace_root
+
+    @property
+    def scene(self) -> str:
+        return self.config.scene
 
     @property
     def formula_db(self) -> Path:

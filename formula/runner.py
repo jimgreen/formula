@@ -9,23 +9,14 @@ import sys
 import time
 from pathlib import Path
 
-from .config import DEFAULT_FORMULA_DB, DEFAULT_WORKSPACE_ROOT
+from .config import add_workspace_scene_args
 from .engine import FormulaEngine
 from .scheduler import FormulaScheduler
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="SQLite 公式计算运行器")
-    parser.add_argument(
-        "--workspace-root",
-        default=str(DEFAULT_WORKSPACE_ROOT),
-        help="输入/输出 SQLite 数据库工作根目录（默认 D:\\codex\\workspace）",
-    )
-    parser.add_argument(
-        "--formula-db",
-        default=str(DEFAULT_FORMULA_DB),
-        help="公式定义 SQLite 数据库路径",
-    )
+    add_workspace_scene_args(parser)
     parser.add_argument("--target-app", default="", help="仅计算指定目标应用下的公式")
     parser.add_argument("--formula-type", type=int, default=None, help="仅计算指定分类号下的公式")
     parser.add_argument("--code", default="", help="仅计算指定英文标识 code 的单条公式")
@@ -39,8 +30,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     engine = FormulaEngine(
-        formula_db=Path(args.formula_db),
-        workspace_root=Path(args.workspace_root),
+        formula_db=Path(args.formula_db) if args.formula_db else None,
+        workspace=Path(args.workspace) if args.workspace else None,
+        scene=args.scene,
     )
 
     if args.daemon:
@@ -55,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, _handle_stop)
         signal.signal(signal.SIGTERM, _handle_stop)
         print(
-            f"[formula.runner] 周期计算守护已启动 | formula_db={engine.formula_db} | workspace={engine.workspace_root}",
+            f"[formula.runner] 周期计算守护已启动 | workspace={engine.workspace_root} | scene={engine.scene} | formula_db={engine.formula_db}",
             flush=True,
         )
         try:

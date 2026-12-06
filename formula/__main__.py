@@ -9,23 +9,14 @@ from pathlib import Path
 import uvicorn
 
 from .app import create_app
-from .config import DEFAULT_FORMULA_DB, DEFAULT_HOST, DEFAULT_PORT, DEFAULT_WORKSPACE_ROOT
+from .config import DEFAULT_HOST, DEFAULT_PORT, add_workspace_scene_args
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="启动公式定义与监视 Web 工作台")
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"监听地址（默认 {DEFAULT_HOST}）")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"监听端口（默认 {DEFAULT_PORT}）")
-    parser.add_argument(
-        "--workspace-root",
-        default=str(DEFAULT_WORKSPACE_ROOT),
-        help=f"输入/输出 SQLite 数据库工作根目录（默认 {DEFAULT_WORKSPACE_ROOT}）",
-    )
-    parser.add_argument(
-        "--formula-db",
-        default=str(DEFAULT_FORMULA_DB),
-        help=f"公式定义 SQLite 数据库路径（默认 {DEFAULT_FORMULA_DB}）",
-    )
+    add_workspace_scene_args(parser)
     parser.add_argument(
         "--no-scheduler",
         action="store_true",
@@ -65,8 +56,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     args = build_arg_parser().parse_args(argv)
     app = create_app(
-        formula_db=Path(args.formula_db),
-        workspace_root=Path(args.workspace_root),
+        formula_db=Path(args.formula_db) if args.formula_db else None,
+        workspace=Path(args.workspace) if args.workspace else None,
+        scene=args.scene,
         enable_scheduler=not args.no_scheduler,
         scheduler_tick=args.tick,
         auth_mode=args.auth_mode,
