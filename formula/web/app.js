@@ -322,10 +322,38 @@ function fmtNum(v, digits = 3) {
   return n.toFixed(digits);
 }
 
+function normalizeEpochMs(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  if (num >= 1e17) return Math.floor(num / 1e6);
+  if (num >= 1e14) return Math.floor(num / 1e3);
+  if (num < 1e11) return Math.trunc(num * 1000);
+  return Math.trunc(num);
+}
+
+function fmtTimeFullMs(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const isNumLike = typeof value === "number" || /^\d+$/.test(String(value).trim());
+  const ms = isNumLike ? normalizeEpochMs(value) : null;
+  const d = isNumLike ? (ms ? new Date(ms) : new Date(NaN)) : new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}`;
+}
+
 function fmtTimeShort(iso) {
-  if (!iso) return "—";
-  const m = String(iso).match(/T(\d{2}:\d{2}:\d{2})/);
-  return m ? m[1] : String(iso).slice(0, 19);
+  if (iso === null || iso === undefined || iso === "") return "—";
+  if (typeof iso === "number" || /^\d+$/.test(String(iso).trim())) {
+    const ms = normalizeEpochMs(iso);
+    if (!ms) return "—";
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return "—";
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}`;
+  }
+  const m = String(iso).match(/T(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)/);
+  return m ? m[1] : String(iso).slice(0, 23);
 }
 
 function normalizeRowSelector(pk) {
@@ -8014,8 +8042,10 @@ function collectFilteredAiTurns() {
 }
 
 function formatAiShortTime(isoStr) {
-  if (!isoStr) return "—";
-  const d = new Date(isoStr);
+  if (isoStr === null || isoStr === undefined || isoStr === "") return "—";
+  const isNumLike = typeof isoStr === "number" || /^\d+$/.test(String(isoStr).trim());
+  const ms = isNumLike ? normalizeEpochMs(isoStr) : null;
+  const d = isNumLike ? (ms ? new Date(ms) : new Date(NaN)) : new Date(isoStr);
   if (Number.isNaN(d.getTime())) return String(isoStr).slice(5, 16);
   const p = (n) => String(n).padStart(2, "0");
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;

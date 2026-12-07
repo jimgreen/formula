@@ -1249,7 +1249,7 @@ class FormulaStore:
                     fid = int(rec["formula_id"])
                     status = str(rec["status"])
                     run_at = str(rec["run_at"])
-                    epoch_ms = int(rec["epoch_ms"])
+                    epoch_ms = self._normalize_epoch_ms(rec["epoch_ms"]) or int(time.time() * 1000)
                     duration_ms = round(float(rec["duration_ms"]), 3)
                     prev_output = rec.get("prev_output")
                     output_value = rec.get("output_value")
@@ -1419,7 +1419,7 @@ class FormulaStore:
                     "history_id": r["history_id"],
                     "formula_id": r["formula_id"],
                     "run_at": r["run_at"],
-                    "epoch_ms": r["epoch_ms"],
+                    "epoch_ms": self._normalize_epoch_ms(r["epoch_ms"]),
                     "status": r["status"],
                     "prev_output": r["prev_output"],
                     "output_value": r["output_value"],
@@ -2319,6 +2319,25 @@ class FormulaStore:
             conn.close()
 
     @staticmethod
+    def _normalize_epoch_ms(value: Any) -> int | None:
+        """将正数 Unix 时间戳归一化为 13 位毫秒（兼容秒/微秒/纳秒）。"""
+        if isinstance(value, bool) or value is None or value == "":
+            return None
+        try:
+            num = int(value)
+        except (TypeError, ValueError):
+            return None
+        if num <= 0:
+            return None
+        if num >= 10**17:
+            return num // 1_000_000
+        if num >= 10**14:
+            return num // 1_000
+        if num < 10**11:
+            return num * 1_000
+        return num
+
+    @staticmethod
     def _parse_iso_to_epoch_ms(raw: str, *, end_of_day: bool = False) -> int | None:
         text = str(raw or "").strip()
         if not text:
@@ -2399,7 +2418,7 @@ class FormulaStore:
                 {
                     "audit_id": r["audit_id"],
                     "created_at": r["created_at"],
-                    "epoch_ms": r["epoch_ms"],
+                    "epoch_ms": self._normalize_epoch_ms(r["epoch_ms"]),
                     "actor": r["actor"],
                     "role": r["role"],
                     "action": r["action"],
