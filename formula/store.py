@@ -12,7 +12,20 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
+
+T = TypeVar("T")
+
+SQLITE_BUSY_RETRY_COUNT = 4
+SQLITE_BUSY_BASE_DELAY = 0.05
+
+
+def _is_sqlite_busy_error(exc: BaseException) -> bool:
+    """判断异常是否为 SQLite 写锁繁忙或锁定错误。"""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
 
 from .config import normalize_relative_db_path
 from .parser import normalize_role, validate_var_name
@@ -252,9 +265,32 @@ class FormulaStore:
         conn = sqlite3.connect(str(self.formula_db), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 20000")
+        conn.execute("PRAGMA busy_timeout = 30000")
         conn.execute("PRAGMA synchronous = NORMAL")
         return conn
+
+    def _run_write_tx(
+        self,
+        fn: Callable[[sqlite3.Connection], T],
+        *,
+        retries: int = SQLITE_BUSY_RETRY_COUNT,
+        base_delay: float = SQLITE_BUSY_BASE_DELAY,
+    ) -> T:
+        """在 SQLite 写事务中执行回调，遇短暂 SQLITE_BUSY/locked 时自动退避重试。"""
+        max_attempts = max(1, int(retries) + 1)
+        for attempt in range(max_attempts):
+            conn = self._connect()
+            try:
+                with conn:
+                    return fn(conn)
+            except sqlite3.OperationalError as exc:
+                if _is_sqlite_busy_error(exc) and attempt < max_attempts - 1:
+                    time.sleep(min(0.4, base_delay * (2**attempt)))
+                    continue
+                raise
+            finally:
+                conn.close()
+        raise RuntimeError("写事务重试状态异常")
 
     def _migrate_operand_table_if_needed(self, conn: sqlite3.Connection) -> None:
         """无损迁移旧版 sys_formula_operand（补充 var_name 并升级角色为 read/write/readwrite）。"""
@@ -479,20 +515,19 @@ class FormulaStore:
         if not clean_name:
             raise ValueError("分类名称不能为空")
         now = _now_iso()
-        conn = self._connect()
-        try:
-            with conn:
-                next_id = (
-                    conn.execute("SELECT COALESCE(MAX(type_id), 0) + 1 FROM sys_formula_type").fetchone()[0]
-                )
-                order = int(sort_order) if sort_order is not None else next_id * 10
-                conn.execute(
-                    """
-                    INSERT INTO sys_formula_type(type_id, name, sort_order, remark, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (next_id, clean_name, order, remark.strip(), now, now),
-                )
+
+        def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
+            next_id = (
+                conn.execute("SELECT COALESCE(MAX(type_id), 0) + 1 FROM sys_formula_type").fetchone()[0]
+            )
+            order = int(sort_order) if sort_order is not None else next_id * 10
+            conn.execute(
+                """
+                INSERT INTO sys_formula_type(type_id, name, sort_order, remark, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (next_id, clean_name, order, remark.strip(), now, now),
+            )
             return {
                 "type_id": next_id,
                 "name": clean_name,
@@ -503,10 +538,11 @@ class FormulaStore:
                 "created_at": now,
                 "updated_at": now,
             }
+
+        try:
+            return self._run_write_tx(_tx)
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"分类名称已存在: {clean_name}") from exc
-        finally:
-            conn.close()
 
     def update_type(
         self,
@@ -516,8 +552,7 @@ class FormulaStore:
         sort_order: int | None = None,
         remark: str | None = None,
     ) -> dict[str, Any]:
-        conn = self._connect()
-        try:
+        def _tx(conn: sqlite3.Connection) -> None:
             cur_row = conn.execute(
                 "SELECT * FROM sys_formula_type WHERE type_id = ?", (type_id,)
             ).fetchone()
@@ -529,46 +564,42 @@ class FormulaStore:
             new_order = cur_row["sort_order"] if sort_order is None else int(sort_order)
             new_remark = cur_row["remark"] if remark is None else remark.strip()
             now = _now_iso()
-            with conn:
-                conn.execute(
-                    """
-                    UPDATE sys_formula_type
-                    SET name = ?, sort_order = ?, remark = ?, updated_at = ?
-                    WHERE type_id = ?
-                    """,
-                    (new_name, new_order, new_remark, now, type_id),
-                )
+            conn.execute(
+                """
+                UPDATE sys_formula_type
+                SET name = ?, sort_order = ?, remark = ?, updated_at = ?
+                WHERE type_id = ?
+                """,
+                (new_name, new_order, new_remark, now, type_id),
+            )
+
+        try:
+            self._run_write_tx(_tx)
             return next(t for t in self.list_types() if t["type_id"] == type_id)
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"分类名称已存在: {name}") from exc
-        finally:
-            conn.close()
 
     def delete_type(self, type_id: int) -> None:
-        conn = self._connect()
-        try:
+        def _tx(conn: sqlite3.Connection) -> None:
             cnt = conn.execute(
                 "SELECT COUNT(*) FROM sys_formula_define WHERE formula_type = ?", (type_id,)
             ).fetchone()[0]
             if cnt > 0:
                 raise ValueError(f"该分类下仍有 {cnt} 条公式，请先清空或迁移后再删除")
-            with conn:
-                cur = conn.execute("DELETE FROM sys_formula_type WHERE type_id = ?", (type_id,))
-                if cur.rowcount == 0:
-                    raise KeyError(f"公式分类不存在: {type_id}")
-        finally:
-            conn.close()
+            cur = conn.execute("DELETE FROM sys_formula_type WHERE type_id = ?", (type_id,))
+            if cur.rowcount == 0:
+                raise KeyError(f"公式分类不存在: {type_id}")
+
+        self._run_write_tx(_tx)
 
     def clear_type_formulas(self, type_id: int) -> int:
-        conn = self._connect()
-        try:
-            with conn:
-                cur = conn.execute(
-                    "DELETE FROM sys_formula_define WHERE formula_type = ?", (type_id,)
-                )
-                removed = cur.rowcount
-        finally:
-            conn.close()
+        def _tx(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                "DELETE FROM sys_formula_define WHERE formula_type = ?", (type_id,)
+            )
+            return cur.rowcount
+
+        removed = self._run_write_tx(_tx)
         self.bump_revision()
         return removed
 
@@ -800,103 +831,105 @@ class FormulaStore:
 
     def create_formula(self, payload: dict[str, Any]) -> dict[str, Any]:
         now = _now_iso()
-        conn = self._connect()
-        try:
-            code = str(payload.get("code") or "").strip()
+        raw_code = str(payload.get("code") or "").strip()
+        name = str(payload.get("name") or "新建公式").strip() or "新建公式"
+        target_app = str(payload.get("target_app") or "scada").strip() or "scada"
+        req_formula_type = int(payload.get("formula_type") or 1)
+        update_type = int(payload.get("update_type", 1))
+        update_time = max(1, int(payload.get("update_time", 5)))
+        trigger_time = max(0, int(payload.get("trigger_time", 0)))
+        compute_order = int(payload.get("compute_order", 100))
+        formula_string = str(payload.get("formula_string") or "y = x1").strip()
+        enabled = 1 if payload.get("enabled", True) else 0
+        sync_qual_time = 1 if payload.get("sync_qual_time", True) else 0
+        description = str(payload.get("description") or "").strip()
+
+        operands = self._normalize_operands(
+            payload.get("operands") or [], payload.get("val_num")
+        )
+        val_num = len(operands)
+
+        def _tx(conn: sqlite3.Connection) -> int:
+            code = raw_code
             if not code:
                 next_seq = (
                     conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sys_formula_define").fetchone()[0]
                 )
                 code = f"FORMULA_{next_seq:04d}"
-            name = str(payload.get("name") or "新建公式").strip() or "新建公式"
-            target_app = str(payload.get("target_app") or "scada").strip() or "scada"
-            formula_type = int(payload.get("formula_type") or 1)
-            update_type = int(payload.get("update_type", 1))
-            update_time = max(1, int(payload.get("update_time", 5)))
-            trigger_time = max(0, int(payload.get("trigger_time", 0)))
-            compute_order = int(payload.get("compute_order", 100))
-            formula_string = str(payload.get("formula_string") or "y = x1").strip()
-            enabled = 1 if payload.get("enabled", True) else 0
-            sync_qual_time = 1 if payload.get("sync_qual_time", True) else 0
-            description = str(payload.get("description") or "").strip()
-
-            operands = self._normalize_operands(
-                payload.get("operands") or [], payload.get("val_num")
-            )
-            val_num = len(operands)
-
-            with conn:
-                t_exists = conn.execute(
-                    "SELECT 1 FROM sys_formula_type WHERE type_id = ?", (formula_type,)
+            formula_type = req_formula_type
+            t_exists = conn.execute(
+                "SELECT 1 FROM sys_formula_type WHERE type_id = ?", (formula_type,)
+            ).fetchone()
+            if t_exists is None:
+                first_type = conn.execute(
+                    "SELECT type_id FROM sys_formula_type ORDER BY sort_order, type_id LIMIT 1"
                 ).fetchone()
-                if t_exists is None:
-                    first_type = conn.execute(
-                        "SELECT type_id FROM sys_formula_type ORDER BY sort_order, type_id LIMIT 1"
-                    ).fetchone()
-                    if first_type is None:
-                        raise ValueError("尚无可用的公式分类，请先创建分类")
-                    formula_type = first_type[0]
+                if first_type is None:
+                    raise ValueError("尚无可用的公式分类，请先创建分类")
+                formula_type = first_type[0]
 
-                cur = conn.execute(
-                    """
-                    INSERT INTO sys_formula_define(
-                        code, name, target_app, formula_type, update_type, update_time,
-                        trigger_time, compute_order, formula_string, val_num, enabled,
-                        sync_qual_time, operands_json, description, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        code,
-                        name,
-                        target_app,
-                        formula_type,
-                        update_type,
-                        update_time,
-                        trigger_time,
-                        compute_order,
-                        formula_string,
-                        val_num,
-                        enabled,
-                        sync_qual_time,
-                        json.dumps(operands, ensure_ascii=False),
-                        description,
-                        now,
-                        now,
-                    ),
-                )
-                fid = int(cur.lastrowid)
-                self._replace_operands_tx(conn, fid, operands)
-                meta_snap = {
-                    "target_app": target_app,
-                    "formula_type": formula_type,
-                    "update_type": update_type,
-                    "update_time": update_time,
-                    "trigger_time": trigger_time,
-                    "compute_order": compute_order,
-                    "enabled": bool(enabled),
-                    "sync_qual_time": bool(sync_qual_time),
-                    "description": description,
-                }
-                self._insert_version_tx(
-                    conn,
-                    formula_id=fid,
-                    code=code,
-                    name=name,
-                    formula_string=formula_string,
-                    operands=operands,
-                    meta=meta_snap,
-                    author=str(payload.get("_author") or "engineer"),
-                    action="create",
-                    summary=str(payload.get("_version_summary") or "创建公式"),
-                    created_at=now,
-                )
+            cur = conn.execute(
+                """
+                INSERT INTO sys_formula_define(
+                    code, name, target_app, formula_type, update_type, update_time,
+                    trigger_time, compute_order, formula_string, val_num, enabled,
+                    sync_qual_time, operands_json, description, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    code,
+                    name,
+                    target_app,
+                    formula_type,
+                    update_type,
+                    update_time,
+                    trigger_time,
+                    compute_order,
+                    formula_string,
+                    val_num,
+                    enabled,
+                    sync_qual_time,
+                    json.dumps(operands, ensure_ascii=False),
+                    description,
+                    now,
+                    now,
+                ),
+            )
+            fid = int(cur.lastrowid)
+            self._replace_operands_tx(conn, fid, operands)
+            meta_snap = {
+                "target_app": target_app,
+                "formula_type": formula_type,
+                "update_type": update_type,
+                "update_time": update_time,
+                "trigger_time": trigger_time,
+                "compute_order": compute_order,
+                "enabled": bool(enabled),
+                "sync_qual_time": bool(sync_qual_time),
+                "description": description,
+            }
+            self._insert_version_tx(
+                conn,
+                formula_id=fid,
+                code=code,
+                name=name,
+                formula_string=formula_string,
+                operands=operands,
+                meta=meta_snap,
+                author=str(payload.get("_author") or "engineer"),
+                action="create",
+                summary=str(payload.get("_version_summary") or "创建公式"),
+                created_at=now,
+            )
+            return fid
+
+        try:
+            fid = self._run_write_tx(_tx)
             created = self.get_formula(fid)
             assert created is not None
             return created
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"公式英文标识 code 已存在或变量名冲突: {payload.get('code')}") from exc
-        finally:
-            conn.close()
 
     def _replace_operands_tx(
         self, conn: sqlite3.Connection, formula_id: int, operands: list[dict[str, Any]]
@@ -982,80 +1015,79 @@ class FormulaStore:
             existing,
             {"code": code, "name": name, "formula_string": formula_string, "operands": operands, **new_meta},
         )
-        conn = self._connect()
-        try:
-            with conn:
-                # 若老版本库中的公式尚无任何快照，先补录一版修改前基线快照，保证首次修改即可对比与回滚
-                if changed_parts or version_action == "rollback":
-                    ver_cnt = conn.execute(
-                        "SELECT COUNT(*) FROM formula_version_history WHERE formula_id = ?",
-                        (formula_id,),
-                    ).fetchone()[0]
-                    if ver_cnt == 0:
-                        self._insert_version_tx(
-                            conn,
-                            formula_id=formula_id,
-                            code=existing["code"],
-                            name=existing["name"],
-                            formula_string=existing["formula_string"],
-                            operands=existing["operands"],
-                            meta=old_meta,
-                            author="system",
-                            action="baseline",
-                            summary="历史基线快照",
-                            created_at=existing["updated_at"] or existing["created_at"] or now,
-                        )
-                conn.execute(
-                    """
-                    UPDATE sys_formula_define
-                    SET code=?, name=?, target_app=?, formula_type=?, update_type=?,
-                        update_time=?, trigger_time=?, compute_order=?, formula_string=?,
-                        val_num=?, enabled=?, sync_qual_time=?, operands_json=?,
-                        description=?, updated_at=?
-                    WHERE id=?
-                    """,
-                    (
-                        code,
-                        name,
-                        target_app,
-                        formula_type,
-                        update_type,
-                        update_time,
-                        trigger_time,
-                        compute_order,
-                        formula_string,
-                        val_num,
-                        enabled,
-                        sync_qual_time,
-                        json.dumps(operands, ensure_ascii=False),
-                        description,
-                        now,
-                        formula_id,
-                    ),
-                )
-                self._replace_operands_tx(conn, formula_id, operands)
-                if changed_parts or version_action == "rollback":
-                    summary = custom_summary or ("；".join(changed_parts) if changed_parts else "保存更新")
+        def _tx(conn: sqlite3.Connection) -> None:
+            # 若老版本库中的公式尚无任何快照，先补录一版修改前基线快照，保证首次修改即可对比与回滚
+            if changed_parts or version_action == "rollback":
+                ver_cnt = conn.execute(
+                    "SELECT COUNT(*) FROM formula_version_history WHERE formula_id = ?",
+                    (formula_id,),
+                ).fetchone()[0]
+                if ver_cnt == 0:
                     self._insert_version_tx(
                         conn,
                         formula_id=formula_id,
-                        code=code,
-                        name=name,
-                        formula_string=formula_string,
-                        operands=operands,
-                        meta=new_meta,
-                        author=author,
-                        action=version_action,
-                        summary=summary,
-                        created_at=now,
+                        code=existing["code"],
+                        name=existing["name"],
+                        formula_string=existing["formula_string"],
+                        operands=existing["operands"],
+                        meta=old_meta,
+                        author="system",
+                        action="baseline",
+                        summary="历史基线快照",
+                        created_at=existing["updated_at"] or existing["created_at"] or now,
                     )
+            conn.execute(
+                """
+                UPDATE sys_formula_define
+                SET code=?, name=?, target_app=?, formula_type=?, update_type=?,
+                    update_time=?, trigger_time=?, compute_order=?, formula_string=?,
+                    val_num=?, enabled=?, sync_qual_time=?, operands_json=?,
+                    description=?, updated_at=?
+                WHERE id=?
+                """,
+                (
+                    code,
+                    name,
+                    target_app,
+                    formula_type,
+                    update_type,
+                    update_time,
+                    trigger_time,
+                    compute_order,
+                    formula_string,
+                    val_num,
+                    enabled,
+                    sync_qual_time,
+                    json.dumps(operands, ensure_ascii=False),
+                    description,
+                    now,
+                    formula_id,
+                ),
+            )
+            self._replace_operands_tx(conn, formula_id, operands)
+            if changed_parts or version_action == "rollback":
+                summary = custom_summary or ("；".join(changed_parts) if changed_parts else "保存更新")
+                self._insert_version_tx(
+                    conn,
+                    formula_id=formula_id,
+                    code=code,
+                    name=name,
+                    formula_string=formula_string,
+                    operands=operands,
+                    meta=new_meta,
+                    author=author,
+                    action=version_action,
+                    summary=summary,
+                    created_at=now,
+                )
+
+        try:
+            self._run_write_tx(_tx)
             updated = self.get_formula(formula_id)
             assert updated is not None
             return updated
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"公式英文标识 code 冲突或分类无效: {code}") from exc
-        finally:
-            conn.close()
 
     def copy_formula(self, formula_id: int) -> dict[str, Any]:
         src = self.get_formula(formula_id)
@@ -1087,14 +1119,12 @@ class FormulaStore:
         )
 
     def delete_formula(self, formula_id: int) -> None:
-        conn = self._connect()
-        try:
-            with conn:
-                cur = conn.execute("DELETE FROM sys_formula_define WHERE id = ?", (formula_id,))
-                if cur.rowcount == 0:
-                    raise KeyError(f"公式不存在: {formula_id}")
-        finally:
-            conn.close()
+        def _tx(conn: sqlite3.Connection) -> None:
+            cur = conn.execute("DELETE FROM sys_formula_define WHERE id = ?", (formula_id,))
+            if cur.rowcount == 0:
+                raise KeyError(f"公式不存在: {formula_id}")
+
+        self._run_write_tx(_tx)
         self.bump_revision()
 
     def batch_set_enabled(self, formula_ids: list[int], enabled: bool) -> int:
@@ -1102,16 +1132,15 @@ class FormulaStore:
             return 0
         now = _now_iso()
         placeholders = ",".join("?" for _ in formula_ids)
-        conn = self._connect()
-        try:
-            with conn:
-                cur = conn.execute(
-                    f"UPDATE sys_formula_define SET enabled = ?, updated_at = ? WHERE id IN ({placeholders})",
-                    [1 if enabled else 0, now, *formula_ids],
-                )
-                count = cur.rowcount
-        finally:
-            conn.close()
+
+        def _tx(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                f"UPDATE sys_formula_define SET enabled = ?, updated_at = ? WHERE id IN ({placeholders})",
+                [1 if enabled else 0, now, *formula_ids],
+            )
+            return cur.rowcount
+
+        count = self._run_write_tx(_tx)
         if count > 0:
             self.bump_revision()
         return count
@@ -1241,130 +1270,129 @@ class FormulaStore:
         """在单个 SQLite 事务内批量落库运行态与历史记录，大幅降低周期调度 I/O 写盘次数。"""
         if not records:
             return
-        conn = self._connect()
-        try:
-            with conn:
-                fids_to_prune: set[int] = set()
-                for rec in records:
-                    fid = int(rec["formula_id"])
-                    status = str(rec["status"])
-                    run_at = str(rec["run_at"])
-                    epoch_ms = self._normalize_epoch_ms(rec["epoch_ms"]) or int(time.time() * 1000)
-                    duration_ms = round(float(rec["duration_ms"]), 3)
-                    prev_output = rec.get("prev_output")
-                    output_value = rec.get("output_value")
-                    write_back = bool(rec.get("write_back", False))
-                    error_message = str(rec.get("error_message") or "")
-                    operand_snapshot = list(rec.get("operand_snapshot") or [])
-                    is_err = 1 if status == "error" else 0
 
-                    # 运行态快照限制单向量保存上限（前 256 行）兼顾向量对照检视与高性能
-                    rt_compact: list[dict[str, Any]] = []
-                    for s in operand_snapshot:
-                        item = dict(s)
-                        for k in ("values_before", "values_after", "row_labels", "pks"):
-                            seq = item.get(k)
-                            if isinstance(seq, list) and len(seq) > 256:
-                                item[k] = seq[:256]
-                        rt_compact.append(item)
-                    rt_snap_json = json.dumps(rt_compact, ensure_ascii=False)
+        def _tx(conn: sqlite3.Connection) -> None:
+            fids_to_prune: set[int] = set()
+            for rec in records:
+                fid = int(rec["formula_id"])
+                status = str(rec["status"])
+                run_at = str(rec["run_at"])
+                epoch_ms = self._normalize_epoch_ms(rec["epoch_ms"]) or int(time.time() * 1000)
+                duration_ms = round(float(rec["duration_ms"]), 3)
+                prev_output = rec.get("prev_output")
+                output_value = rec.get("output_value")
+                write_back = bool(rec.get("write_back", False))
+                error_message = str(rec.get("error_message") or "")
+                operand_snapshot = list(rec.get("operand_snapshot") or [])
+                is_err = 1 if status == "error" else 0
 
-                    prev_state = None
-                    if skip_redundant_noop_history and not write_back and not is_err:
-                        prev_state = conn.execute(
-                            "SELECT status, output_value, run_count FROM formula_runtime_state WHERE formula_id = ?",
-                            (fid,),
-                        ).fetchone()
+                # 运行态快照限制单向量保存上限（前 256 行）兼顾向量对照检视与高性能
+                rt_compact: list[dict[str, Any]] = []
+                for s in operand_snapshot:
+                    item = dict(s)
+                    for k in ("values_before", "values_after", "row_labels", "pks"):
+                        seq = item.get(k)
+                        if isinstance(seq, list) and len(seq) > 256:
+                            item[k] = seq[:256]
+                    rt_compact.append(item)
+                rt_snap_json = json.dumps(rt_compact, ensure_ascii=False)
 
+                prev_state = None
+                if skip_redundant_noop_history and not write_back and not is_err:
+                    prev_state = conn.execute(
+                        "SELECT status, output_value, run_count FROM formula_runtime_state WHERE formula_id = ?",
+                        (fid,),
+                    ).fetchone()
+
+                conn.execute(
+                    """
+                    INSERT INTO formula_runtime_state(
+                        formula_id, status, last_run_at, last_epoch_ms, duration_ms,
+                        prev_output, output_value, write_back, operand_snapshot_json,
+                        error_message, run_count, error_count
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    ON CONFLICT(formula_id) DO UPDATE SET
+                        status = excluded.status,
+                        last_run_at = excluded.last_run_at,
+                        last_epoch_ms = excluded.last_epoch_ms,
+                        duration_ms = excluded.duration_ms,
+                        prev_output = excluded.prev_output,
+                        output_value = excluded.output_value,
+                        write_back = excluded.write_back,
+                        operand_snapshot_json = excluded.operand_snapshot_json,
+                        error_message = excluded.error_message,
+                        run_count = formula_runtime_state.run_count + 1,
+                        error_count = formula_runtime_state.error_count + excluded.error_count
+                    """,
+                    (
+                        fid,
+                        status,
+                        run_at,
+                        epoch_ms,
+                        duration_ms,
+                        prev_output,
+                        output_value,
+                        1 if write_back else 0,
+                        rt_snap_json,
+                        error_message,
+                        is_err,
+                    ),
+                )
+
+                # 可选历史降噪：连续相同无变化状态时跳过冗余历史行
+                if (
+                    skip_redundant_noop_history
+                    and prev_state is not None
+                    and prev_state["status"] == status
+                    and prev_state["output_value"] == output_value
+                    and int(prev_state["run_count"] or 0) % 10 != 0
+                ):
+                    continue
+
+                hist_snap_json = self._compact_snapshot_for_history(operand_snapshot, max_items=64)
+                conn.execute(
+                    """
+                    INSERT INTO formula_calc_history(
+                        formula_id, run_at, epoch_ms, status, prev_output,
+                        output_value, duration_ms, write_back, error_message, operand_snapshot_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fid,
+                        run_at,
+                        epoch_ms,
+                        status,
+                        prev_output,
+                        output_value,
+                        duration_ms,
+                        1 if write_back else 0,
+                        error_message,
+                        hist_snap_json,
+                    ),
+                )
+                rc_row = conn.execute(
+                    "SELECT run_count FROM formula_runtime_state WHERE formula_id = ?", (fid,)
+                ).fetchone()
+                if rc_row is not None and int(rc_row["run_count"] or 0) % 50 == 0:
+                    fids_to_prune.add(fid)
+
+            for fid in fids_to_prune:
+                cutoff_row = conn.execute(
+                    """
+                    SELECT history_id FROM formula_calc_history
+                    WHERE formula_id = ?
+                    ORDER BY history_id DESC
+                    LIMIT 1 OFFSET ?
+                    """,
+                    (fid, self.history_limit_per_formula),
+                ).fetchone()
+                if cutoff_row is not None:
                     conn.execute(
-                        """
-                        INSERT INTO formula_runtime_state(
-                            formula_id, status, last_run_at, last_epoch_ms, duration_ms,
-                            prev_output, output_value, write_back, operand_snapshot_json,
-                            error_message, run_count, error_count
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-                        ON CONFLICT(formula_id) DO UPDATE SET
-                            status = excluded.status,
-                            last_run_at = excluded.last_run_at,
-                            last_epoch_ms = excluded.last_epoch_ms,
-                            duration_ms = excluded.duration_ms,
-                            prev_output = excluded.prev_output,
-                            output_value = excluded.output_value,
-                            write_back = excluded.write_back,
-                            operand_snapshot_json = excluded.operand_snapshot_json,
-                            error_message = excluded.error_message,
-                            run_count = formula_runtime_state.run_count + 1,
-                            error_count = formula_runtime_state.error_count + excluded.error_count
-                        """,
-                        (
-                            fid,
-                            status,
-                            run_at,
-                            epoch_ms,
-                            duration_ms,
-                            prev_output,
-                            output_value,
-                            1 if write_back else 0,
-                            rt_snap_json,
-                            error_message,
-                            is_err,
-                        ),
+                        "DELETE FROM formula_calc_history WHERE formula_id = ? AND history_id <= ?",
+                        (fid, int(cutoff_row["history_id"])),
                     )
 
-                    # 可选历史降噪：连续相同无变化状态时跳过冗余历史行
-                    if (
-                        skip_redundant_noop_history
-                        and prev_state is not None
-                        and prev_state["status"] == status
-                        and prev_state["output_value"] == output_value
-                        and int(prev_state["run_count"] or 0) % 10 != 0
-                    ):
-                        continue
-
-                    hist_snap_json = self._compact_snapshot_for_history(operand_snapshot, max_items=64)
-                    conn.execute(
-                        """
-                        INSERT INTO formula_calc_history(
-                            formula_id, run_at, epoch_ms, status, prev_output,
-                            output_value, duration_ms, write_back, error_message, operand_snapshot_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            fid,
-                            run_at,
-                            epoch_ms,
-                            status,
-                            prev_output,
-                            output_value,
-                            duration_ms,
-                            1 if write_back else 0,
-                            error_message,
-                            hist_snap_json,
-                        ),
-                    )
-                    rc_row = conn.execute(
-                        "SELECT run_count FROM formula_runtime_state WHERE formula_id = ?", (fid,)
-                    ).fetchone()
-                    if rc_row is not None and int(rc_row["run_count"] or 0) % 50 == 0:
-                        fids_to_prune.add(fid)
-
-                for fid in fids_to_prune:
-                    cutoff_row = conn.execute(
-                        """
-                        SELECT history_id FROM formula_calc_history
-                        WHERE formula_id = ?
-                        ORDER BY history_id DESC
-                        LIMIT 1 OFFSET ?
-                        """,
-                        (fid, self.history_limit_per_formula),
-                    ).fetchone()
-                    if cutoff_row is not None:
-                        conn.execute(
-                            "DELETE FROM formula_calc_history WHERE formula_id = ? AND history_id <= ?",
-                            (fid, int(cutoff_row["history_id"])),
-                        )
-        finally:
-            conn.close()
+        self._run_write_tx(_tx)
         self.bump_revision()
 
     def record_calc_result(
@@ -1461,18 +1489,16 @@ class FormulaStore:
             conn.close()
 
     def clear_history(self, formula_id: int | None = None) -> int:
-        conn = self._connect()
-        try:
-            with conn:
-                if formula_id is None:
-                    cur = conn.execute("DELETE FROM formula_calc_history")
-                else:
-                    cur = conn.execute(
-                        "DELETE FROM formula_calc_history WHERE formula_id = ?", (formula_id,)
-                    )
-                removed = cur.rowcount
-        finally:
-            conn.close()
+        def _tx(conn: sqlite3.Connection) -> int:
+            if formula_id is None:
+                cur = conn.execute("DELETE FROM formula_calc_history")
+            else:
+                cur = conn.execute(
+                    "DELETE FROM formula_calc_history WHERE formula_id = ?", (formula_id,)
+                )
+            return cur.rowcount
+
+        removed = self._run_write_tx(_tx)
         self.bump_revision()
         return removed
 
@@ -1848,21 +1874,20 @@ class FormulaStore:
 
     def set_setting(self, key: str, value: str) -> None:
         now = _now_iso()
-        conn = self._connect()
-        try:
-            with conn:
-                conn.execute(
-                    """
-                    INSERT INTO sys_formula_settings(setting_key, setting_value, updated_at)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(setting_key) DO UPDATE SET
-                        setting_value = excluded.setting_value,
-                        updated_at = excluded.updated_at
-                    """,
-                    (key, str(value), now),
-                )
-        finally:
-            conn.close()
+
+        def _tx(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                """
+                INSERT INTO sys_formula_settings(setting_key, setting_value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(setting_key) DO UPDATE SET
+                    setting_value = excluded.setting_value,
+                    updated_at = excluded.updated_at
+                """,
+                (key, str(value), now),
+            )
+
+        self._run_write_tx(_tx)
 
     def get_slow_threshold_ms(self) -> float:
         raw = self.get_setting("slow_threshold_ms", "50.0")
@@ -2279,44 +2304,43 @@ class FormulaStore:
     ) -> int:
         now = _now_iso()
         epoch_ms = int(time.time() * 1000)
-        conn = self._connect()
-        try:
-            with conn:
-                cur = conn.execute(
+
+        def _tx(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                """
+                INSERT INTO sys_audit_log(
+                    created_at, epoch_ms, actor, role, action,
+                    target_type, target_id, target_name, detail_json, status, client_ip
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now,
+                    epoch_ms,
+                    str(actor or "unknown"),
+                    str(role or "viewer"),
+                    str(action or ""),
+                    str(target_type or ""),
+                    str(target_id or ""),
+                    str(target_name or ""),
+                    json.dumps(detail or {}, ensure_ascii=False),
+                    str(status or "ok"),
+                    str(client_ip or ""),
+                ),
+            )
+            aid = int(cur.lastrowid)
+            if aid % 200 == 0:
+                conn.execute(
                     """
-                    INSERT INTO sys_audit_log(
-                        created_at, epoch_ms, actor, role, action,
-                        target_type, target_id, target_name, detail_json, status, client_ip
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        now,
-                        epoch_ms,
-                        str(actor or "unknown"),
-                        str(role or "viewer"),
-                        str(action or ""),
-                        str(target_type or ""),
-                        str(target_id or ""),
-                        str(target_name or ""),
-                        json.dumps(detail or {}, ensure_ascii=False),
-                        str(status or "ok"),
-                        str(client_ip or ""),
-                    ),
-                )
-                aid = int(cur.lastrowid)
-                if aid % 200 == 0:
-                    conn.execute(
-                        """
-                        DELETE FROM sys_audit_log
-                        WHERE audit_id NOT IN (
-                            SELECT audit_id FROM sys_audit_log ORDER BY audit_id DESC LIMIT ?
-                        )
-                        """,
-                        (max_rows,),
+                    DELETE FROM sys_audit_log
+                    WHERE audit_id NOT IN (
+                        SELECT audit_id FROM sys_audit_log ORDER BY audit_id DESC LIMIT ?
                     )
-                return aid
-        finally:
-            conn.close()
+                    """,
+                    (max_rows,),
+                )
+            return aid
+
+        return self._run_write_tx(_tx)
 
     @staticmethod
     def _normalize_epoch_ms(value: Any) -> int | None:

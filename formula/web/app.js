@@ -1354,12 +1354,38 @@ function updateSortIndicators(tableSel, attrName, sortState) {
   });
 }
 
+function pruneCheckedFormulasToVisible(visibleRows = getFilteredDefinitions()) {
+  const visibleIds = new Set(visibleRows.map((f) => f.id));
+  for (const id of [...state.checkedFormulaIds]) {
+    if (!visibleIds.has(id)) state.checkedFormulaIds.delete(id);
+  }
+}
+
+function syncFormulaCheckAllState(visibleRows = getFilteredDefinitions()) {
+  const chkAll = $("#chkSelectAllDef");
+  if (!chkAll) return;
+  if (!visibleRows.length) {
+    chkAll.checked = false;
+    chkAll.indeterminate = false;
+    return;
+  }
+  let checkedCount = 0;
+  for (const f of visibleRows) {
+    if (state.checkedFormulaIds.has(f.id)) checkedCount += 1;
+  }
+  chkAll.checked = checkedCount === visibleRows.length;
+  chkAll.indeterminate = checkedCount > 0 && checkedCount < visibleRows.length;
+}
+
 function renderFormulaList() {
   const tbody = $("#formulaListBody");
   updateSortIndicators("#formulaListTable", "data-sort-def", state.defSort);
   const rows = getFilteredDefinitions();
+  pruneCheckedFormulasToVisible(rows);
   if (!rows.length) {
     tbody.innerHTML = `<tr><td colspan="13" class="empty-cell">—</td></tr>`;
+    syncFormulaCheckAllState(rows);
+    applyReadonlyGuards();
     return;
   }
 
@@ -1404,6 +1430,7 @@ function renderFormulaList() {
       `;
     })
     .join("");
+  syncFormulaCheckAllState(rows);
   applyReadonlyGuards();
 }
 
@@ -3947,6 +3974,7 @@ function bindEvents() {
   $("#btnResetDefFilter").addEventListener("click", () => {
     $("#defAppFilter").value = "";
     $("#defEnableFilter").value = "all";
+    state.checkedFormulaIds.clear();
     updateFilterBadges();
     renderFormulaList();
   });
@@ -4047,6 +4075,7 @@ function bindEvents() {
     const tid = Number(card.dataset.dashCat);
     state.selectedTypeId = tid;
     state.expandedTypes.add(tid);
+    state.checkedFormulaIds.clear();
     switchView("definitions");
     renderTypeTree();
     renderFormulaList();
@@ -4153,6 +4182,7 @@ function bindEvents() {
     const allEl = e.target.closest("[data-type-all]");
     if (allEl) {
       state.selectedTypeId = null;
+      state.checkedFormulaIds.clear();
       if (state.view !== "definitions") switchView("definitions");
       renderTypeTree();
       renderFormulaList();
@@ -4169,6 +4199,7 @@ function bindEvents() {
       }
       const prevSelected = state.selectedTypeId === tid;
       state.selectedTypeId = tid;
+      if (!prevSelected) state.checkedFormulaIds.clear();
       if (prevSelected) {
         const nextOpen = !state.expandedTypes.has(tid);
         if (!setAccordionGroupOpen(tid, nextOpen)) renderTypeTree();
@@ -4212,14 +4243,19 @@ function bindEvents() {
 
   // 公式定义表格筛选与工具栏
   $("#defAppFilter").addEventListener("change", () => {
+    pruneCheckedFormulasToVisible();
     updateFilterBadges();
     renderFormulaList();
   });
   $("#defEnableFilter").addEventListener("change", () => {
+    pruneCheckedFormulasToVisible();
     updateFilterBadges();
     renderFormulaList();
   });
-  $("#defSearchInput").addEventListener("input", () => renderFormulaList());
+  $("#defSearchInput").addEventListener("input", () => {
+    pruneCheckedFormulasToVisible();
+    renderFormulaList();
+  });
   $("#btnAddFormula").addEventListener("click", () => createNewFormula());
 
   $("#btnCopyFormula").addEventListener("click", async () => {
@@ -4237,6 +4273,7 @@ function bindEvents() {
   });
 
   const doBatchEnable = async (enabled) => {
+    pruneCheckedFormulasToVisible();
     const ids = [...state.checkedFormulaIds];
     if (!ids.length && state.selectedFormulaId) ids.push(state.selectedFormulaId);
     if (!ids.length) return toast(I18N.t("toast.noSelection"), "warn");
@@ -4245,6 +4282,8 @@ function bindEvents() {
         method: "POST",
         body: JSON.stringify({ ids, enabled }),
       });
+      state.checkedFormulaIds.clear();
+      syncFormulaCheckAllState();
       await refreshDefinitionsData(true);
     } catch (err) {
       toast(err.message, "error");
@@ -4254,6 +4293,7 @@ function bindEvents() {
   $("#btnBatchDisable").addEventListener("click", () => doBatchEnable(false));
 
   $("#btnDeleteFormula").addEventListener("click", () => {
+    pruneCheckedFormulasToVisible();
     const ids = [...state.checkedFormulaIds];
     if (!ids.length && state.selectedFormulaId) ids.push(state.selectedFormulaId);
     if (!ids.length) return toast(I18N.t("toast.noSelection"), "warn");
@@ -4269,6 +4309,7 @@ function bindEvents() {
           await apiFetch(`/api/formulas/${id}`, { method: "DELETE" });
           state.checkedFormulaIds.delete(id);
         }
+        syncFormulaCheckAllState();
         toast(I18N.t("toast.deleted"), "ok");
         await refreshDefinitionsData(false);
       } catch (err) {
@@ -4326,7 +4367,7 @@ function bindEvents() {
   $("#chkSelectAllDef").addEventListener("change", (e) => {
     const visible = getFilteredDefinitions();
     if (e.target.checked) visible.forEach((f) => state.checkedFormulaIds.add(f.id));
-    else state.checkedFormulaIds.clear();
+    else visible.forEach((f) => state.checkedFormulaIds.delete(f.id));
     renderFormulaList();
   });
 
@@ -4336,6 +4377,7 @@ function bindEvents() {
       const fid = Number(chk.dataset.chkFid);
       if (chk.checked) state.checkedFormulaIds.add(fid);
       else state.checkedFormulaIds.delete(fid);
+      syncFormulaCheckAllState();
       return;
     }
     const tr = e.target.closest("tr[data-fid]");
@@ -5456,6 +5498,7 @@ function initSidebarFlyout() {
       const tid = Number(tBtn.dataset.flyoutType);
       state.selectedTypeId = tid;
       state.expandedTypes.add(tid);
+      state.checkedFormulaIds.clear();
       if (state.view !== "definitions") switchView("definitions");
       renderTypeTree();
       renderFormulaList();

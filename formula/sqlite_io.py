@@ -203,9 +203,9 @@ def _connect_readonly(path: Path) -> sqlite3.Connection:
 
 
 def _connect_readwrite(path: Path) -> sqlite3.Connection:
-    """以读写模式打开 SQLite 库并启用忙等待超时。"""
-    conn = sqlite3.connect(str(path), timeout=10.0)
-    conn.execute("PRAGMA busy_timeout = 5000")
+    """以读写模式打开 SQLite 库并启用与连接超时一致的忙等待超时。"""
+    conn = sqlite3.connect(str(path), timeout=15.0)
+    conn.execute("PRAGMA busy_timeout = 15000")
     return conn
 
 
