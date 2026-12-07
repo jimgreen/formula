@@ -9,6 +9,8 @@
     [switch]$NoScheduler,
     [switch]$NoMcp,
     [switch]$McpReadOnly,
+    [string]$SslCert = "",
+    [string]$SslKey = "",
     [string]$PythonExe = ""
 )
 
@@ -57,9 +59,16 @@ if ($NoMcp) {
 if ($McpReadOnly) {
     $argsList += "--mcp-read-only"
 }
+if ($SslCert) {
+    $argsList += @("--ssl-cert", $SslCert)
+}
+if ($SslKey) {
+    $argsList += @("--ssl-key", $SslKey)
+}
 
+$scheme = if ($SslCert -or $env:SCADA_SSL_CERT) { "https" } else { "http" }
 $addrHint = if ($BindHost -or ($null -ne $Port)) {
-    "http://$(if ($BindHost) { $BindHost } else { '<config.HOST>' }):$(if ($null -ne $Port) { $Port } else { '<config.PORT>' })/"
+    "${scheme}://$(if ($BindHost) { $BindHost } else { '<config.HOST>' }):$(if ($null -ne $Port) { $Port } else { '<config.PORT>' })/"
 } else {
     "config.py 默认监听地址与端口"
 }

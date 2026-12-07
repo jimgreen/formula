@@ -234,16 +234,6 @@ dialog.scada-export-dialog[open] {
   font-weight: 600;
   cursor: pointer;
 }
-.scada-export-local-hint {
-  margin: 0;
-  padding: 7px 10px;
-  border-radius: var(--radius-input, 6px);
-  border: 1px solid rgba(37, 99, 235, 0.25);
-  background: rgba(37, 99, 235, 0.08);
-  color: var(--text-secondary, #334155);
-  font-size: 12px;
-  line-height: 1.45;
-}
 .scada-export-error {
   margin: 0;
   font-size: 12px;

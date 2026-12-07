@@ -6,10 +6,8 @@ import argparse
 import os
 from pathlib import Path
 
-import uvicorn
-
 from . import config as cfg
-from .app import create_app
+from .web_tls import add_tls_arguments, resolve_tls_paths
 
 
 def resolve_bind_host_port(
@@ -74,11 +72,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=os.environ.get("FORMULA_MCP_TOOL_PREFIX", "formula_"),
         help="MCP 工具名称模块前缀（默认 formula_）",
     )
+    add_tls_arguments(parser)
     return parser
 
 
 def main(argv: list[str] | None = None) -> None:
     args = build_arg_parser().parse_args(argv)
+    import uvicorn
+    from .app import create_app
     bind_host, bind_port = resolve_bind_host_port(args.host, args.port, service="web")
     app = create_app(
         formula_db=Path(args.formula_db) if args.formula_db else None,
@@ -92,7 +93,12 @@ def main(argv: list[str] | None = None) -> None:
         mcp_read_only=bool(args.mcp_read_only),
         mcp_tool_prefix=args.mcp_tool_prefix,
     )
-    uvicorn.run(app, host=bind_host, port=bind_port, log_level="info")
+    tls_paths = resolve_tls_paths(args.ssl_cert, args.ssl_key)
+    uvicorn_kwargs: dict = {"host": bind_host, "port": bind_port, "log_level": "info"}
+    if tls_paths is not None:
+        uvicorn_kwargs["ssl_certfile"] = str(tls_paths[0])
+        uvicorn_kwargs["ssl_keyfile"] = str(tls_paths[1])
+    uvicorn.run(app, **uvicorn_kwargs)
 
 
 if __name__ == "__main__":

@@ -150,7 +150,6 @@
             '</div>' +
             '<div class="scada-export-dir-list" id="scada-export-dir-list" role="list" aria-label="子目录列表"></div>' +
           '</div>' +
-          '<p class="scada-export-local-hint" id="scada-export-local-hint" hidden></p>' +
           '<label class="scada-export-field"><span>文件名</span>' +
             '<input type="text" id="scada-export-name" autocomplete="off" spellcheck="false" required>' +
           '</label>' +
@@ -171,7 +170,6 @@
     const titleEl = $('#scada-export-title');
     const summaryEl = $('#scada-export-summary');
     const dirPanel = $('#scada-export-dir-panel');
-    const localHintEl = $('#scada-export-local-hint');
     const rootPathEl = $('#scada-export-root-path');
     const dirInput = $('#scada-export-dir-input');
     const dirList = $('#scada-export-dir-list');
@@ -223,16 +221,9 @@
       const isServer = currentMode === 'server';
       dirPanel.hidden = !isServer;
       const canPickLocal = typeof window.showSaveFilePicker === 'function';
-      if (isServer) {
-        localHintEl.hidden = true;
-        submitBtn.textContent = '保存到服务器';
-      } else {
-        localHintEl.hidden = false;
-        localHintEl.textContent = canPickLocal
-          ? '点击下方按钮将弹出本机系统“另存为”窗口，可自由选择任意磁盘目录保存。'
-          : '当前为 HTTP 局域网访问，浏览器禁用脚本直呼系统目录框；请在浏览器「设置 → 下载内容」开启“下载前询问每个文件的保存位置”，点击后即可弹出本机保存路径窗口。';
-        submitBtn.textContent = canPickLocal ? '选择路径并保存' : '下载到本机';
-      }
+      submitBtn.textContent = isServer
+        ? '保存到服务器'
+        : (canPickLocal ? '选择路径并保存' : '下载到本机');
       hideOverwrite();
       setError('');
       if (isServer) {
