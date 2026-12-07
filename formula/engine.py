@@ -756,7 +756,11 @@ class FormulaEngine:
                 outputs=outputs,
                 operands=snapshots,
             )
-        except (FormulaSyntaxError, FormulaEvalError, ValueError, KeyError) as exc:
+        except Exception as exc:
+            from .runtime_log import get_runtime_logger
+            rlog = get_runtime_logger()
+            if rlog is not None:
+                rlog.log_throttled(f"formula:eval:{fid}:{type(exc).__name__}", "ERROR", "formula", "eval_failed", f"公式计算失败 id={fid} code={code} name={name}", cooldown_sec=60.0, exc=exc)
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             err_lineno = getattr(exc, "lineno", None)
             err_line = getattr(exc, "code_line", "")

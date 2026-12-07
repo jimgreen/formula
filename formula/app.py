@@ -283,6 +283,10 @@ def create_app(
             mcp_server = None
             mcp_asgi_handler = None
 
+    from .runtime_log import configure_runtime_logger, render_runtime_log_viewer_html
+    formula_log_dir = Path(str(engine.store.db_path)).resolve().parent / "logs"
+    runtime_file_logger = configure_runtime_logger(formula_log_dir, module="formula", env_prefix="FORMULA")
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if enable_scheduler:
@@ -290,8 +294,8 @@ def create_app(
         if bus.get_config().get("auto_start"):
             try:
                 bus.start()
-            except Exception:
-                pass
+            except Exception as exc:
+                runtime_file_logger.log("ERROR", "message_bus", "auto_start_failed", "服务启动期消息总线自动启动失败", exc=exc)
         async with AsyncExitStack() as stack:
             if mcp_server is not None:
                 await stack.enter_async_context(mcp_server.session_manager.run())
@@ -1347,6 +1351,78 @@ def create_app(
                 "X-Accel-Buffering": "no",
             },
         )
+
+    @app.get("/runtime-logs", response_class=HTMLResponse)
+    def runtime_logs_viewer():
+        return HTMLResponse(
+            render_runtime_log_viewer_html(
+                module_title="Formula 运行日志文件 (.log)",
+                api_prefix="/api/runtime-logs",
+                back_url="/",
+            )
+        )
+
+    @app.get("/api/runtime-logs/files")
+    def api_runtime_log_files(date: str = "", name: str = ""):
+        return runtime_file_logger.list_files(date_str=date, name_filter=name)
+
+    @app.get("/api/runtime-logs/read")
+    def api_runtime_log_read(
+        file: str = "",
+        date: str = "",
+        name: str = "",
+        level: str = "",
+        type: str = "",
+        keyword: str = "",
+        limit: int = Query(default=500, ge=1, le=5000),
+        order: str = "desc",
+    ):
+        try:
+            return runtime_file_logger.read_logs(
+                file_name=file,
+                date_str=date,
+                name_filter=name,
+                level=level,
+                log_type=type,
+                keyword=keyword,
+                limit=limit,
+                order=order,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/runtime-logs/download")
+    def api_runtime_log_download(file: str = ""):
+        try:
+            fpath = runtime_file_logger.resolve_file_path(file)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return Response(
+            content=fpath.read_bytes(),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fpath.name}"'},
+        )
+
+    @app.get("/api/runtime-logs/config")
+    def api_runtime_log_config():
+        return runtime_file_logger.get_config()
+
+    @app.put("/api/runtime-logs/config")
+    def api_runtime_log_set_config(payload: dict[str, Any]):
+        if "retention_days" not in payload:
+            raise HTTPException(status_code=400, detail="缺少 retention_days 参数")
+        try:
+            return runtime_file_logger.set_retention_days(payload["retention_days"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/runtime-logs/cleanup")
+    def api_runtime_log_cleanup():
+        return runtime_file_logger.cleanup_expired(force=True)
 
     @app.get("/api/logs")
     def api_logs(limit: int = Query(default=100, ge=1, le=500), status: str = Query(default="")):

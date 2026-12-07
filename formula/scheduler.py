@@ -130,7 +130,11 @@ class FormulaScheduler:
         for dbp in dbs_needed:
             try:
                 abs_p = resolve_db_path(dbp, self.engine.workspace_root)
-            except ValueError:
+            except ValueError as exc:
+                from .runtime_log import get_runtime_logger
+                rlog = get_runtime_logger()
+                if rlog is not None:
+                    rlog.log_throttled(f"formula:watch_db:{dbp}", "WARNING", "scheduler", "watch_db_invalid", f"变位监听源库路径无效：{dbp}", cooldown_sec=120.0, exc=exc)
                 continue
             sig = self._file_signature(abs_p)
             prev_sig = self._file_sigs.get(dbp)
@@ -155,7 +159,11 @@ class FormulaScheduler:
                     default_value=pt.get("default_value"),
                 )
                 cur_vals = list(res.values)
-            except Exception:
+            except Exception as exc:
+                from .runtime_log import get_runtime_logger
+                rlog = get_runtime_logger()
+                if rlog is not None:
+                    rlog.log_throttled(f"formula:watch_pt:{key}", "WARNING", "scheduler", "watch_read_failed", f"变位监听读取测点失败：{pt.get('db_path')}:{pt.get('table_name')}.{pt.get('column_name')}", cooldown_sec=60.0, exc=exc)
                 continue
             prev_vals = self._point_values.get(key)
             self._point_values[key] = cur_vals
@@ -211,10 +219,18 @@ class FormulaScheduler:
                             "duration_ms": batch.duration_ms,
                             "run_at": batch.run_at,
                         }
+                from .runtime_log import get_runtime_logger
+                rlog = get_runtime_logger()
+                if rlog is not None:
+                    rlog.clear_throttle("formula:sched_loop", "公式后台调度主循环已恢复正常", log_type="scheduler", event="loop_recovered")
             except Exception as exc:
                 with self._lock:
                     self._last_tick_at = _now_iso()
                     self._last_error = str(exc)
+                from .runtime_log import get_runtime_logger
+                rlog = get_runtime_logger()
+                if rlog is not None:
+                    rlog.log_throttled("formula:sched_loop", "ERROR", "scheduler", "loop_error", "公式后台调度主循环异常", cooldown_sec=60.0, exc=exc)
             elapsed = time.monotonic() - started
             wait_sec = max(0.05, self.tick_seconds - elapsed)
             self._stop_event.wait(wait_sec)

@@ -271,6 +271,10 @@ class MessageBusManager:
                     self._connected = False
                     self._error_count += 1
                     self._last_error = str(exc)
+                from .runtime_log import get_runtime_logger
+                rlog = get_runtime_logger()
+                if rlog is not None:
+                    rlog.log_throttled(f"formula:bus:{proto}", "ERROR", "message_bus", "worker_error", f"消息总线 {proto.upper()} 消费线程异常", cooldown_sec=60.0, exc=exc)
                 self._stop_event.wait(3.0)
 
     def _consume_mqtt(self) -> None:
@@ -291,6 +295,10 @@ class MessageBusManager:
                 with self._lock:
                     self._connected = False
                     self._last_error = f"MQTT 连接失败 rc={rc}"
+                from .runtime_log import get_runtime_logger
+                rlog = get_runtime_logger()
+                if rlog is not None:
+                    rlog.log_throttled(f"formula:mqtt:rc:{rc}", "ERROR", "message_bus", "mqtt_connect_rejected", f"MQTT 连接被拒绝 rc={rc}", cooldown_sec=60.0)
 
         def on_message(_cli, _ud, msg):
             try:
@@ -299,6 +307,10 @@ class MessageBusManager:
                 with self._lock:
                     self._error_count += 1
                     self._last_error = str(exc)
+                from .runtime_log import get_runtime_logger
+                rlog = get_runtime_logger()
+                if rlog is not None:
+                    rlog.log_throttled("formula:mqtt:msg", "WARNING", "message_bus", "mqtt_message_failed", "MQTT 消息解析或触发失败", cooldown_sec=60.0, exc=exc)
 
         client.on_connect = on_connect
         client.on_message = on_message
@@ -341,6 +353,10 @@ class MessageBusManager:
                         with self._lock:
                             self._error_count += 1
                             self._last_error = str(exc)
+                        from .runtime_log import get_runtime_logger
+                        rlog = get_runtime_logger()
+                        if rlog is not None:
+                            rlog.log_throttled("formula:redis:msg", "WARNING", "message_bus", "redis_message_failed", "Redis 消息解析或触发失败", cooldown_sec=60.0, exc=exc)
         finally:
             try:
                 pubsub.close()
@@ -374,6 +390,10 @@ class MessageBusManager:
                             with self._lock:
                                 self._error_count += 1
                                 self._last_error = str(exc)
+                            from .runtime_log import get_runtime_logger
+                            rlog = get_runtime_logger()
+                            if rlog is not None:
+                                rlog.log_throttled("formula:kafka:msg", "WARNING", "message_bus", "kafka_message_failed", "Kafka 消息解析或触发失败", cooldown_sec=60.0, exc=exc)
                 time.sleep(0.05)
         finally:
             try:
