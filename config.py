@@ -169,18 +169,30 @@ class BaseRuntimeConfig:
         return self.ports_dict.get(key, self.port)
 
     @property
-    def runtime_dir(self) -> Path:
-        return self.workspace / self.runtime if self.runtime else self.workspace
-
-    @property
-    def scene_dir(self) -> Path:
-        base = self.runtime_dir
-        target = Path(os.path.abspath(base / self.scene)) if self.scene else base
+    def scene_root_dir(self) -> Path:
+        """当前场景共享根目录（``<workspace>/<scene>``；``scene`` 为空时等于 ``workspace``）。"""
+        target = Path(os.path.abspath(self.workspace / self.scene)) if self.scene else self.workspace
         try:
             target.relative_to(self.workspace)
         except ValueError as exc:
             raise ValueError(f"scene 路径不能超出 workspace 根目录：{self.scene!r}") from exc
         return target
+
+    @property
+    def runtime_dir(self) -> Path:
+        """当前场景运行态目录（``<workspace>[/<scene>][/<runtime>]``）。"""
+        base = self.scene_root_dir
+        target = Path(os.path.abspath(base / self.runtime)) if self.runtime else base
+        try:
+            target.relative_to(self.workspace)
+        except ValueError as exc:
+            raise ValueError(f"runtime 路径不能超出 workspace 根目录：{self.runtime!r}") from exc
+        return target
+
+    @property
+    def scene_dir(self) -> Path:
+        """当前场景生效根目录（``<workspace>[/<scene>][/<runtime>]``，等同于 ``runtime_dir``）。"""
+        return self.runtime_dir
 
     @property
     def sqldb_dir(self) -> Path:
@@ -238,12 +250,13 @@ def build_formula_db_path(
     *,
     runtime: str | None = None,
 ) -> Path:
-    """根据 workspace、runtime 与 scene 动态推导公式库路径。"""
+    """根据 workspace、scene 与 runtime 动态推导公式库路径（``<workspace>[/<scene>][/<runtime>]/sqldb/formula/formula.db``）。"""
     ws = _resolve_workspace_path(workspace) if (workspace is not None and str(workspace).strip()) else get_workspace()
     rt = normalize_subpath(runtime, field_name="runtime") if runtime is not None else get_runtime()
     sc = normalize_subpath(scene, field_name="scene") if (scene is not None and str(scene).strip()) else (get_scene() or get_default_scene())
-    base = ws / rt if rt else ws
-    return base / sc / "sqldb" / "formula" / "formula.db"
+    base = ws / sc if sc else ws
+    target = base / rt if rt else base
+    return target / "sqldb" / "formula" / "formula.db"
 
 
 DEFAULT_WORKSPACE_ROOT: Path = get_default_workspace()
@@ -287,8 +300,8 @@ class FormulaConfig:
 
     @property
     def scene_dir(self) -> Path:
-        base = self.workspace_root / self.runtime if self.runtime else self.workspace_root
-        return base / self.scene if self.scene else base
+        base = self.workspace_root / self.scene if self.scene else self.workspace_root
+        return base / self.runtime if self.runtime else base
 
     @property
     def sqldb_dir(self) -> Path:

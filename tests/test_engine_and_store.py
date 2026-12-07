@@ -13,9 +13,9 @@ from formula.sqlite_io import MENU_STATE_YC_CALC_MASK, write_vector
 
 def _create_sample_workspace(tmp_path: Path) -> tuple[Path, Path]:
     ws = tmp_path / "workspace"
-    scada_db = ws / "realtime" / "qinling" / "sqldb" / "scada" / "scdfe_d.db"
-    agc_db = ws / "realtime" / "qinling" / "sqldb" / "agc" / "agc.db"
-    formula_db = ws / "realtime" / "qinling" / "sqldb" / "formula" / "formula.db"
+    scada_db = ws / "qinling" / "realtime" / "sqldb" / "scada" / "scdfe_d.db"
+    agc_db = ws / "qinling" / "realtime" / "sqldb" / "agc" / "agc.db"
+    formula_db = ws / "qinling" / "realtime" / "sqldb" / "formula" / "formula.db"
 
     scada_db.parent.mkdir(parents=True, exist_ok=True)
     agc_db.parent.mkdir(parents=True, exist_ok=True)
@@ -94,7 +94,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "s_all",
                     "role": "write",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "s",
@@ -102,7 +102,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "acc_vec",
                     "role": "readwrite",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "rows", "pks": [{"idx": 1}, {"idx": 2}]},
                     "column_name": "energy_acc",
@@ -110,7 +110,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "p_all",
                     "role": "read",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "p",
@@ -118,7 +118,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "q_all",
                     "role": "read",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "q",
@@ -126,7 +126,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "empty_in",
                     "role": "read",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "empty"},
                     "column_name": "p",
@@ -151,7 +151,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "p_targets",
                     "role": "write",
-                    "db_path": "realtime/qinling/sqldb/agc/agc.db",
+                    "db_path": "qinling/realtime/sqldb/agc/agc.db",
                     "table_name": "agc_device_configs",
                     "pk": {"mode": "all"},
                     "column_name": "p_target",
@@ -159,7 +159,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "s_vec",
                     "role": "read",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "s",
@@ -167,7 +167,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
                 {
                     "var_name": "p_limits",
                     "role": "read",
-                    "db_path": "realtime/qinling/sqldb/agc/agc.db",
+                    "db_path": "qinling/realtime/sqldb/agc/agc.db",
                     "table_name": "agc_device_configs",
                     "pk": {"mode": "all"},
                     "column_name": "p_max",
@@ -188,7 +188,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
     assert batch.total == 2 and batch.succeeded == 2 and batch.failed == 0
 
     # 验证 scdfe_d.db 全表两行全部原子写回，且只读 p 不变
-    conn1 = sqlite3.connect(str(ws / "realtime/qinling/sqldb/scada/scdfe_d.db"))
+    conn1 = sqlite3.connect(str(ws / "qinling/realtime/sqldb/scada/scdfe_d.db"))
     rows1 = conn1.execute(
         "SELECT idx, p, s, s_qual, s_time, energy_acc FROM ACLoad ORDER BY idx"
     ).fetchall()
@@ -202,7 +202,7 @@ def test_vector_variables_empty_single_multi_all_and_writeback(tmp_path: Path):
     assert rows1[1][5] == pytest.approx(75.0)
 
     # 验证 agc.db 复合主键两行全部写回：total_s = 75, 75 * 0.6 = 45.0
-    conn2 = sqlite3.connect(str(ws / "realtime/qinling/sqldb/agc/agc.db"))
+    conn2 = sqlite3.connect(str(ws / "qinling/realtime/sqldb/agc/agc.db"))
     rows2 = conn2.execute(
         "SELECT dev_name, p_target FROM agc_device_configs ORDER BY dev_name"
     ).fetchall()
@@ -316,7 +316,7 @@ def test_legacy_operand_table_migration(tmp_path: Path):
 def test_writeback_only_when_value_changed_and_per_row_diff(tmp_path: Path):
     """验证仅当 write/readwrite 变量值发生变化时才调用数据库写回接口，且仅更新变化行。"""
     ws, fdb = _create_sample_workspace(tmp_path)
-    scada_db = ws / "realtime/qinling/sqldb/scada/scdfe_d.db"
+    scada_db = ws / "qinling/realtime/sqldb/scada/scdfe_d.db"
 
     write_calls: list[dict[str, object]] = []
 
@@ -342,7 +342,7 @@ def test_writeback_only_when_value_changed_and_per_row_diff(tmp_path: Path):
                 {
                     "var_name": "s_all",
                     "role": "write",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "s",
@@ -350,7 +350,7 @@ def test_writeback_only_when_value_changed_and_per_row_diff(tmp_path: Path):
                 {
                     "var_name": "acc_vec",
                     "role": "readwrite",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "energy_acc",
@@ -358,7 +358,7 @@ def test_writeback_only_when_value_changed_and_per_row_diff(tmp_path: Path):
                 {
                     "var_name": "p_all",
                     "role": "read",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "p",
@@ -366,7 +366,7 @@ def test_writeback_only_when_value_changed_and_per_row_diff(tmp_path: Path):
                 {
                     "var_name": "q_all",
                     "role": "read",
-                    "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db",
+                    "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db",
                     "table_name": "ACLoad",
                     "pk": {"mode": "all"},
                     "column_name": "q",
@@ -447,8 +447,8 @@ def test_dependency_analysis_conflicts_order_and_cycles(tmp_path: Path):
             "compute_order": 50,
             "formula_string": "s = p",
             "operands": [
-                {"var_name": "s", "role": "write", "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "s"},
-                {"var_name": "p", "role": "read", "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "p"},
+                {"var_name": "s", "role": "write", "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "s"},
+                {"var_name": "p", "role": "read", "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "p"},
             ],
         }
     )
@@ -459,8 +459,8 @@ def test_dependency_analysis_conflicts_order_and_cycles(tmp_path: Path):
             "compute_order": 10,
             "formula_string": "acc = s",
             "operands": [
-                {"var_name": "acc", "role": "write", "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "energy_acc"},
-                {"var_name": "s", "role": "read", "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "s"},
+                {"var_name": "acc", "role": "write", "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "energy_acc"},
+                {"var_name": "s", "role": "read", "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "s"},
             ],
         }
     )
@@ -472,8 +472,8 @@ def test_dependency_analysis_conflicts_order_and_cycles(tmp_path: Path):
             "compute_order": 60,
             "formula_string": "s = acc",
             "operands": [
-                {"var_name": "s", "role": "write", "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"mode": "all"}, "column_name": "s"},
-                {"var_name": "acc", "role": "read", "db_path": "realtime/qinling/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "energy_acc"},
+                {"var_name": "s", "role": "write", "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"mode": "all"}, "column_name": "s"},
+                {"var_name": "acc", "role": "read", "db_path": "qinling/realtime/sqldb/scada/scdfe_d.db", "table_name": "ACLoad", "pk": {"idx": 1}, "column_name": "energy_acc"},
             ],
         }
     )

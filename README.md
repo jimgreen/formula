@@ -4,7 +4,7 @@
 
 ## 核心特性
 
-- **公式定义与运维库 (`formula.db`)**：默认持久化于 `D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db`（自动开启 WAL 模式并同步维护 `rtdb_schema_*` 中文表/列元数据），内置 12 张核心表：`sys_formula_type`、`sys_formula_define`、`sys_formula_operand`、`formula_runtime_state`、`formula_calc_history`、`formula_version_history`、`sys_auth_user`、`sys_formula_settings`、`sys_formula_template`、`sys_audit_log`、`sys_ai_session`、`sys_ai_message`。
+- **公式定义与运维库 (`formula.db`)**：默认持久化于 `D:\codex\workspace\qinling\realtime\sqldb\formula\formula.db`（自动开启 WAL 模式并同步维护 `rtdb_schema_*` 中文表/列元数据），内置 12 张核心表：`sys_formula_type`、`sys_formula_define`、`sys_formula_operand`、`formula_runtime_state`、`formula_calc_history`、`formula_version_history`、`sys_auth_user`、`sys_formula_settings`、`sys_formula_template`、`sys_audit_log`、`sys_ai_session`、`sys_ai_message`。
 - **多级目录 SQLite 向量绑定**：递归扫描工作根目录下的所有 `*.db / *.sqlite / *.sqlite3`，支持单主键、复合主键、`rowid`、整表全部行 `[*]` 及空向量 `[]`，前端支持单元格原地分级下拉与三栏可视化数据拾取器。
 - **原生 Python 向量引擎**：直接编写单行或多行完整 Python 代码（支持 `if/elif/else`、`for`、`def`、`math`、`numpy` 等），所有绑定变量统一以 `list[float]` 传递并区分 `read` / `write` / `readwrite` 角色；支持静态语法校核、只读试算与 What-If 模拟；写回自动变化检测（无变化记 `NOOP`）并联动更新 `<col>_qual`（`16384`）与 `<col>_time`。
 - **版本快照、依赖诊断与慢计算排行**：每次保存自动生成版本快照，支持红绿逐行 Diff 对比与一键回滚；自动绘制全站读写依赖拓扑图并诊断写冲突、优先级倒挂与循环依赖；统计每条公式的均值、P95、最大耗时与慢占比并支持自定义告警阈值。
@@ -41,7 +41,7 @@ py -3.11 -m formula --host 127.0.0.1 --port 8879
 ```powershell
 python -m formula `
   --workspace-root D:\codex\workspace `
-  --formula-db D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db `
+  --formula-db D:\codex\workspace\qinling\realtime\sqldb\formula\formula.db `
   --host 127.0.0.1 --port 8879 --tick 1.0 --auth-mode optional
 ```
 
@@ -98,7 +98,7 @@ python -m formula.runner --daemon --tick 1.0
 from formula import FormulaEngine, calc_all, calc_by_code, evaluate_expression
 
 engine = FormulaEngine(
-    formula_db=r"D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db",
+    formula_db=r"D:\codex\workspace\qinling\realtime\sqldb\formula\formula.db",
     workspace_root=r"D:\codex\workspace",
 )
 

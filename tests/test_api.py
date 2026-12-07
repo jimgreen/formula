@@ -23,7 +23,7 @@ def _make_app(tmp_path: Path):
         conn.execute("INSERT INTO meter VALUES (1, 'M1', 12.5, 7.5, 0.0)")
     conn.close()
 
-    fdb = ws / "realtime" / "qinling" / "sqldb" / "formula" / "formula.db"
+    fdb = ws / "qinling" / "realtime" / "sqldb" / "formula" / "formula.db"
     return create_app(formula_db=fdb, workspace_root=ws, enable_scheduler=False)
 
 

@@ -1462,7 +1462,7 @@ python -m formula --host 127.0.0.1 --port 8879
 # 自己指定工作目录和公式库文件
 python -m formula `
   --workspace-root D:\codex\workspace `
-  --formula-db D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db `
+  --formula-db D:\codex\workspace\qinling\realtime\sqldb\formula\formula.db `
   --host 127.0.0.1 --port 8879 --tick 1.0
 
 # 用 Windows 脚本启动（加 -NoScheduler 可以先不开自动调度，等手动点再跑）
@@ -2299,7 +2299,7 @@ python -m formula.runner --daemon --tick 1.0</code></pre>
 <pre><code>from formula import FormulaEngine, calc_by_code, evaluate_expression
 
 engine = FormulaEngine(
-    formula_db=r"D:\codex\workspace\realtime\qinling\sqldb\formula\formula.db",
+    formula_db=r"D:\codex\workspace\qinling\realtime\sqldb\formula\formula.db",
     workspace_root=r"D:\codex\workspace",
 )
 

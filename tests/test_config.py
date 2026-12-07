@@ -47,8 +47,8 @@ def test_default_config_reads_from_config_module(monkeypatch: pytest.MonkeyPatch
     assert cfg.workspace == custom_ws.resolve()
     assert cfg.scene == "changcheng"
     assert cfg.formula_db == build_formula_db_path(custom_ws, "changcheng").resolve()
-    assert cfg.scene_dir == (custom_ws / "realtime" / "changcheng").resolve()
-    assert cfg.sqldb_dir == (custom_ws / "realtime" / "changcheng" / "sqldb").resolve()
+    assert cfg.scene_dir == (custom_ws / "changcheng" / "realtime").resolve()
+    assert cfg.sqldb_dir == (custom_ws / "changcheng" / "realtime" / "sqldb").resolve()
 
 
 def test_explicit_workspace_and_scene_override_config_and_env(
@@ -63,14 +63,14 @@ def test_explicit_workspace_and_scene_override_config_and_env(
     cfg = FormulaConfig.from_env(workspace=ws, scene="zhongshan")
     assert cfg.workspace_root == ws.resolve()
     assert cfg.scene == "zhongshan"
-    assert cfg.formula_db == (ws / "realtime" / "zhongshan" / "sqldb" / "formula" / "formula.db").resolve()
+    assert cfg.formula_db == (ws / "zhongshan" / "realtime" / "sqldb" / "formula" / "formula.db").resolve()
 
     # 仅显式指定 scene 时，workspace 走环境变量/config，formula_db 按新 scene 推导
     cfg_scene_only = FormulaConfig.from_env(scene="kunlun")
     assert cfg_scene_only.workspace_root == (tmp_path / "env_ws").resolve()
     assert cfg_scene_only.scene == "kunlun"
     assert cfg_scene_only.formula_db == (
-        tmp_path / "env_ws" / "realtime" / "kunlun" / "sqldb" / "formula" / "formula.db"
+        tmp_path / "env_ws" / "kunlun" / "realtime" / "sqldb" / "formula" / "formula.db"
     ).resolve()
 
     # 显式指定 formula_db 时使用指定值
@@ -112,7 +112,7 @@ def test_all_cli_entrypoints_support_workspace_and_scene_args(
     )
     assert cfg.workspace_root == ws.resolve()
     assert cfg.scene == "taishan"
-    assert cfg.formula_db == (ws / "realtime" / "taishan" / "sqldb" / "formula" / "formula.db").resolve()
+    assert cfg.formula_db == (ws / "taishan" / "realtime" / "sqldb" / "formula" / "formula.db").resolve()
 
     # 3. 兼容旧参数名 --workspace-root
     compat_args = parser.parse_args(["--workspace-root", str(ws), "--scene", "qinling"])
@@ -133,7 +133,7 @@ def test_engine_app_runner_and_example_demo_integration(
     eng: FormulaEngine = app.state.engine
     assert eng.workspace_root == ws.resolve()
     assert eng.scene == "demo_scene"
-    assert eng.formula_db == (ws / "realtime" / "demo_scene" / "sqldb" / "formula" / "formula.db").resolve()
+    assert eng.formula_db == (ws / "demo_scene" / "realtime" / "sqldb" / "formula" / "formula.db").resolve()
     assert eng.formula_db.exists()
 
     # runner CLI 带 --workspace --scene --dry-run 执行成功
@@ -171,7 +171,7 @@ def test_dynamic_getters_and_configure_override(monkeypatch: pytest.MonkeyPatch,
     assert cfg_mod.get_port("web") == 19879
     assert cfg_mod.get_port("mcp") == 19880
     assert cfg_mod.get_ports() == {"web": 19879, "mcp": 19880}
-    assert cfg_mod.get_scene_dir() == (ws_dyn / "simulation" / "huashan").resolve()
+    assert cfg_mod.get_scene_dir() == (ws_dyn / "huashan" / "simulation").resolve()
 
     # 环境变量动态覆盖（未锁定 overridden）
     monkeypatch.setenv("FORMULA_HOST", "127.0.0.2")
@@ -245,4 +245,4 @@ def test_web_and_mcp_host_port_defaults_cli_override_and_port_zero(
     # 3. create_app 透传 runtime 并正确构造公式库路径
     app = create_app(workspace=ws, runtime="sim_rt", scene="sim_sc", enable_scheduler=False, enable_mcp=False)
     assert app.state.engine.runtime == "sim_rt"
-    assert app.state.engine.formula_db == (ws / "sim_rt" / "sim_sc" / "sqldb" / "formula" / "formula.db").resolve()
+    assert app.state.engine.formula_db == (ws / "sim_sc" / "sim_rt" / "sqldb" / "formula" / "formula.db").resolve()
