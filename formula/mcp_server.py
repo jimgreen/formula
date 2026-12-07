@@ -37,6 +37,7 @@ from . import config as cfg
 from .engine import FormulaEngine
 from .message_bus import MessageBusManager
 from .parser import VALID_ROLES, evaluate_expression
+from .runtime_log import DailyRuntimeLogger, configure_runtime_logger, get_runtime_logger
 from .scheduler import FormulaScheduler
 
 DEFAULT_TOOL_PREFIX = "formula_"
@@ -1055,6 +1056,78 @@ def create_mcp_server(
             search=search,
             limit=min(max(1, limit), 1000),
         )
+
+    # ==================== 7.1 按天运行日志文件（.log）治理 ====================
+
+    def _get_file_logger() -> DailyRuntimeLogger:
+        """获取按天运行日志文件引擎；在独立 MCP 进程中未初始化时自动按 formula.db 同级 logs/ 初始化。"""
+        rlog = get_runtime_logger()
+        if rlog is not None:
+            return rlog
+        formula_log_dir = Path(str(eng.store.db_path)).resolve().parent / "logs"
+        return configure_runtime_logger(formula_log_dir, module="formula", env_prefix="FORMULA")
+
+    @_tool("list_runtime_log_files", title="列出按天运行日志文件", category="logs", risk_level="read")
+    def list_runtime_log_files(
+        date: str = "",
+        filename: str = "",
+    ) -> dict[str, Any]:
+        """[只读] 列出按天滚动存储的运行日志文件（.log），支持按日期（YYYY-MM-DD）与文件名关键词过滤。"""
+        return _get_file_logger().list_files(date_str=date, name_filter=filename)
+
+    @_tool("query_runtime_log_content", title="查询按天运行日志内容", category="logs", risk_level="read")
+    def query_runtime_log_content(
+        date: str = "",
+        filename: str = "",
+        keyword: str = "",
+        level: str = "",
+        log_type: str = "",
+        limit: int = 200,
+        order: str = "desc",
+    ) -> dict[str, Any]:
+        """[只读] 查询按天运行日志文件（.log）内容，支持按日期、文件名、关键字、级别（INFO/WARNING/ERROR/DEBUG）、日志类型与条数上限过滤。"""
+        raw_filename = str(filename or "").strip()
+        is_exact_file = raw_filename.lower().endswith(".log")
+        safe_limit = min(max(1, int(limit or 200)), 5000)
+        return _get_file_logger().read_logs(
+            file_name=raw_filename if is_exact_file else "",
+            date_str=date,
+            name_filter="" if is_exact_file else raw_filename,
+            level=level,
+            log_type=log_type,
+            keyword=keyword,
+            limit=safe_limit,
+            order=order,
+        )
+
+    @_tool("get_runtime_log_retention", title="获取运行日志保留策略", category="logs", risk_level="read")
+    def get_runtime_log_retention() -> dict[str, Any]:
+        """[只读] 获取按天运行日志文件的当前保留天数策略与日志目录路径。"""
+        return _get_file_logger().get_config()
+
+    @_tool("set_runtime_log_retention", title="设置运行日志保留天数并清理", category="logs", risk_level="write")
+    def set_runtime_log_retention(retention_days: int) -> dict[str, Any]:
+        """[写操作] 设置按天运行日志文件的保留天数（1..3650），并立即清理过期日志文件。"""
+        _require_write("runtime_log.set_retention")
+        rlog = _get_file_logger()
+        saved = rlog.set_retention_days(retention_days)
+        cleanup = rlog.cleanup_expired(force=True)
+        _audit(
+            "runtime_log.set_retention",
+            target_type="runtime_log",
+            target_name="retention_days",
+            detail={
+                "retention_days": saved["retention_days"],
+                "removed_files": cleanup.get("removed_files", 0),
+                "freed_bytes": cleanup.get("freed_bytes", 0),
+            },
+        )
+        return {
+            **saved,
+            "removed_files": cleanup.get("removed_files", 0),
+            "freed_bytes": cleanup.get("freed_bytes", 0),
+            "cleanup": cleanup,
+        }
 
     # ==================== 8. MCP 只读上下文资源 (Resources) ====================
 

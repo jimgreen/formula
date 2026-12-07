@@ -305,6 +305,33 @@ def test_mcp_full_tools_workflow_and_audit(tmp_path: Path):
                 acts = {it["action"] for it in audit["items"]}
                 assert {"mcp.formula.create", "mcp.formula.calc", "mcp.formula.rollback", "mcp.formula.delete"} <= acts
 
+                # 7. 按天运行日志文件 4 个 MCP 工具端到端验证
+                from datetime import datetime, timedelta
+                from formula.runtime_log import get_runtime_logger
+
+                rlog = get_runtime_logger()
+                assert rlog is not None
+                rlog.log("ERROR", "formula", "mcp_test", "MCP端到端日志检索验证")
+                old_day = (datetime.now() - timedelta(days=40)).strftime("%Y%m%d")
+                old_file = rlog.log_dir / f"formula-runtime-{old_day}.log"
+                old_file.write_text("2025-01-01 00:00:00.000 [ERROR] [formula] [old] expired\n", encoding="utf-8")
+
+                err, listed = await call_tool("formula_list_runtime_log_files", {"filename": "runtime"})
+                assert not err and len(listed["files"]) >= 1
+
+                err, queried = await call_tool(
+                    "formula_query_runtime_log_content",
+                    {"keyword": "MCP端到端日志检索验证", "level": "ERROR", "limit": 20},
+                )
+                assert not err and queried["matched_lines"] >= 1
+
+                err, ret_cfg = await call_tool("formula_get_runtime_log_retention")
+                assert not err and ret_cfg["retention_days"] == 90
+
+                err, ret_set = await call_tool("formula_set_runtime_log_retention", {"retention_days": 30})
+                assert not err and ret_set["retention_days"] == 30 and ret_set["removed_files"] >= 1
+                assert not old_file.exists()
+
     asyncio.run(_run())
 
 
