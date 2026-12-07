@@ -3,11 +3,61 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 from pathlib import Path
+import sys
 
 from . import config as cfg
 from .web_tls import add_tls_arguments, resolve_cli_tls
+
+
+def _load_web_daemon():
+    """动态加载公共后台脱离助手 D:\\codex\\web_daemon.py，缺失时安全降级。"""
+    candidates = [
+        Path(__file__).resolve().parents[2] / "web_daemon.py",
+        Path(r"D:\codex\web_daemon.py"),
+    ]
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                resolved = candidate.resolve()
+                existing = sys.modules.get("_codex_web_daemon")
+                if existing is not None and getattr(existing, "__file__", None):
+                    if Path(existing.__file__).resolve() == resolved:
+                        return existing
+                spec = importlib.util.spec_from_file_location("_codex_web_daemon", resolved)
+                if spec is not None and spec.loader is not None:
+                    mod = importlib.util.module_from_spec(spec)
+                    sys.modules[spec.name] = mod
+                    spec.loader.exec_module(mod)
+                    return mod
+        except Exception:
+            continue
+    return None
+
+
+def _maybe_daemonize_web(
+    service_name: str,
+    *,
+    module: str,
+    argv: list[str] | None,
+    cwd: Path,
+    url_hint: str,
+) -> bool:
+    """按需将 Web 服务转入脱离终端窗口的后台守护进程。"""
+    mod = _load_web_daemon()
+    if mod is None or not hasattr(mod, "maybe_daemonize"):
+        return False
+    daemonized, _ = mod.maybe_daemonize(
+        service_name,
+        module=module,
+        argv=list(sys.argv[1:] if argv is None else argv),
+        cwd=cwd,
+        log_dir=cwd / "logs",
+        url_hint=url_hint,
+    )
+    return bool(daemonized)
 
 
 def resolve_bind_host_port(
@@ -72,15 +122,41 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=os.environ.get("FORMULA_MCP_TOOL_PREFIX", "formula_"),
         help="MCP 工具名称模块前缀（默认 formula_）",
     )
+    parser.add_argument(
+        "--daemon",
+        "--background",
+        dest="daemon",
+        action="store_true",
+        help="强制转入脱离终端窗口的后台守护运行",
+    )
+    parser.add_argument(
+        "--foreground",
+        action="store_true",
+        help="强制留在当前终端前台运行（便于调试）",
+    )
     add_tls_arguments(parser)
     return parser
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = build_arg_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = build_arg_parser().parse_args(raw_argv)
+    bind_host, bind_port = resolve_bind_host_port(args.host, args.port, service="web")
+    project_root = Path(__file__).resolve().parent.parent
+    tls_paths = resolve_cli_tls(args, project_root=project_root)
+    scheme = "https" if tls_paths is not None else "http"
+    hint_host = "127.0.0.1" if bind_host in ("0.0.0.0", "::", "") else bind_host
+    if _maybe_daemonize_web(
+        "formula-web",
+        module="formula",
+        argv=raw_argv,
+        cwd=project_root,
+        url_hint=f"{scheme}://{hint_host}:{bind_port}",
+    ):
+        return
+
     import uvicorn
     from .app import create_app
-    bind_host, bind_port = resolve_bind_host_port(args.host, args.port, service="web")
     app = create_app(
         formula_db=Path(args.formula_db) if args.formula_db else None,
         workspace=Path(args.workspace) if args.workspace else None,
@@ -93,7 +169,6 @@ def main(argv: list[str] | None = None) -> None:
         mcp_read_only=bool(args.mcp_read_only),
         mcp_tool_prefix=args.mcp_tool_prefix,
     )
-    tls_paths = resolve_cli_tls(args, project_root=Path(__file__).resolve().parent.parent)
     uvicorn_kwargs: dict = {"host": bind_host, "port": bind_port, "log_level": "info"}
     if tls_paths is not None:
         uvicorn_kwargs["ssl_certfile"] = str(tls_paths[0])

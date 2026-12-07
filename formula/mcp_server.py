@@ -20,10 +20,12 @@ import argparse
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import functools
+import importlib.util
 import inspect
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any, Callable
 
 from mcp.server.fastmcp import FastMCP
@@ -1195,11 +1197,85 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=os.environ.get("FORMULA_MCP_READ_ONLY", "").strip().lower() in ("1", "true", "yes"),
         help="启用只读保护模式（仅允许查询、校核、只读试算与诊断，禁止任何写/控机操作）",
     )
+    parser.add_argument(
+        "--daemon",
+        "--background",
+        dest="daemon",
+        action="store_true",
+        help="HTTP/SSE 模式下强制转入脱离终端窗口的后台守护运行（stdio 模式绝不转后台）",
+    )
+    parser.add_argument(
+        "--foreground",
+        action="store_true",
+        help="HTTP/SSE 模式下强制留在当前终端前台运行",
+    )
     return parser
 
 
+def _load_web_daemon():
+    """动态加载公共后台脱离助手 D:\\codex\\web_daemon.py，缺失时安全降级。"""
+    candidates = [
+        Path(__file__).resolve().parents[2] / "web_daemon.py",
+        Path(r"D:\codex\web_daemon.py"),
+    ]
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                resolved = candidate.resolve()
+                existing = sys.modules.get("_codex_web_daemon")
+                if existing is not None and getattr(existing, "__file__", None):
+                    if Path(existing.__file__).resolve() == resolved:
+                        return existing
+                spec = importlib.util.spec_from_file_location("_codex_web_daemon", resolved)
+                if spec is not None and spec.loader is not None:
+                    mod = importlib.util.module_from_spec(spec)
+                    sys.modules[spec.name] = mod
+                    spec.loader.exec_module(mod)
+                    return mod
+        except Exception:
+            continue
+    return None
+
+
+def _maybe_daemonize_mcp_http(
+    argv: list[str] | None,
+    *,
+    host: str,
+    port: int,
+    path: str,
+) -> bool:
+    """仅对 HTTP/SSE MCP 模式按需后台脱离启动（stdio 模式绝不调用）。"""
+    mod = _load_web_daemon()
+    if mod is None or not hasattr(mod, "maybe_daemonize"):
+        return False
+    project_root = Path(__file__).resolve().parent.parent
+    hint_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    norm_path = path if str(path).startswith("/") else f"/{path}"
+    daemonized, _ = mod.maybe_daemonize(
+        "formula-mcp",
+        module="formula.mcp_server",
+        argv=list(sys.argv[1:] if argv is None else argv),
+        cwd=project_root,
+        log_dir=project_root / "logs",
+        url_hint=f"http://{hint_host}:{port}{norm_path}",
+    )
+    return bool(daemonized)
+
+
 def main(argv: list[str] | None = None) -> None:
-    args = build_arg_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = build_arg_parser().parse_args(raw_argv)
+    # Stdio MCP 依赖父进程标准输入输出管道，绝不可转入后台！
+    if args.transport != "stdio":
+        resolved_host, resolved_port = resolve_mcp_host_port(host=args.host, port=args.port)
+        if _maybe_daemonize_mcp_http(
+            raw_argv,
+            host=resolved_host,
+            port=resolved_port,
+            path=args.path,
+        ):
+            return
+
     mcp = create_mcp_server(
         formula_db=Path(args.formula_db) if args.formula_db else None,
         workspace=Path(args.workspace) if args.workspace else None,

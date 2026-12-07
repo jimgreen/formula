@@ -11,10 +11,12 @@
     [switch]$McpReadOnly,
     [string]$SslCert = "",
     [string]$SslKey = "",
-    [string]$PythonExe = ""
+    [string]$PythonExe = "",
+    [switch]$Foreground
 )
 
 $ErrorActionPreference = "Stop"
+Set-Location -LiteralPath $PSScriptRoot
 
 # 优先使用 Python 3.11，避免不同大版本环境混用
 $pyCmd = $null
@@ -72,5 +74,12 @@ $addrHint = if ($BindHost -or ($null -ne $Port)) {
 } else {
     "config.py 默认监听地址与端口"
 }
-Write-Host "Starting Formula Studio ($pyCmd $($pyPrefix -join ' ')) at $addrHint" -ForegroundColor Cyan
+if ($Foreground) {
+    $argsList += "--foreground"
+    Write-Host "Starting Formula Studio [前台调试] ($pyCmd $($pyPrefix -join ' ')) at $addrHint" -ForegroundColor Cyan
+} else {
+    $argsList += "--daemon"
+    Write-Host "Starting Formula Studio [后台脱离] ($pyCmd $($pyPrefix -join ' ')) at $addrHint" -ForegroundColor Cyan
+}
 & $pyCmd @pyPrefix @argsList
+exit $LASTEXITCODE
