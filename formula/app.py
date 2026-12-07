@@ -10,7 +10,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -23,6 +23,7 @@ from .manual_export import render_manual_pdf, render_standalone_manual_html
 from .message_bus import MessageBusManager
 from .parser import VALID_ROLES
 from .scheduler import FormulaScheduler
+from .web_export import ExportError, create_export_dir, list_export_dirs, save_export_file
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -387,6 +388,37 @@ def create_app(
 
     if WEB_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+    @app.get("/api/export/dirs")
+    def api_export_dirs(dir: str = Query(default="")):
+        try:
+            return list_export_dirs(engine.workspace_root, dir)
+        except ExportError as exc:
+            return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})
+
+    @app.post("/api/export/mkdir")
+    def api_export_mkdir(payload: dict[str, Any] = Body(...)):
+        try:
+            return JSONResponse(
+                status_code=201,
+                content=create_export_dir(engine.workspace_root, payload.get("dir", ""), payload.get("name", "")),
+            )
+        except ExportError as exc:
+            return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})
+
+    @app.post("/api/export/save")
+    def api_export_save(payload: dict[str, Any] = Body(...)):
+        try:
+            return save_export_file(
+                engine.workspace_root,
+                rel_dir=payload.get("dir", ""),
+                filename=payload.get("filename", ""),
+                content=payload.get("content", ""),
+                encoding=payload.get("encoding", "utf-8"),
+                overwrite=bool(payload.get("overwrite", False)),
+            )
+        except ExportError as exc:
+            return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})
 
     # -------------------- 前端页面入口 --------------------
 

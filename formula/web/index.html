@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title data-i18n="app.title">Formula Studio · 公式定义与监视</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261204-05" />
+  <link rel="stylesheet" href="/static/file-export.css?v=2" />
+  <script src="/static/file-export.js?v=2"></script>
 </head>
 <body class="workbench view-dashboard">
   <div class="app-shell">
@@ -1691,11 +1693,11 @@
       <span data-i18n="manual.openOnline">在线阅读说明书</span>
     </a>
     <div class="pop-divider"></div>
-    <a href="/api/manual/download?format=html" download="Formula_Studio_Manual.html" class="manual-pop-item" role="menuitem">
+    <a href="/api/manual/download?format=html" download="Formula_Studio_Manual.html" data-export-file data-export-title="导出 Formula Studio 说明书 (HTML)" data-export-filename="Formula_Studio_Manual.html" data-export-mime="text/html;charset=utf-8" class="manual-pop-item" role="menuitem">
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span data-i18n="manual.downloadHtml">下载 HTML 离线版</span>
     </a>
-    <a href="/api/manual/download?format=pdf" download="Formula_Studio_Manual.pdf" class="manual-pop-item" role="menuitem">
+    <a href="/api/manual/download?format=pdf" download="Formula_Studio_Manual.pdf" data-export-file data-export-title="导出 Formula Studio 说明书 (PDF)" data-export-filename="Formula_Studio_Manual.pdf" data-export-mime="application/pdf" class="manual-pop-item" role="menuitem">
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><polyline points="9 15 12 18 15 15"/></svg>
       <span data-i18n="manual.downloadPdf">下载 PDF 印刷版</span>
     </a>

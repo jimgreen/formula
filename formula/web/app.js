@@ -4281,10 +4281,22 @@ function bindEvents() {
   $("#btnExportJson").addEventListener("click", async () => {
     try {
       const bundle = await apiFetch("/api/export");
-      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const text = JSON.stringify(bundle, null, 2);
+      const filename = `formula_export_${new Date().toISOString().slice(0, 10)}.json`;
+      if (typeof window.scadaExportFile === "function") {
+        const res = await window.scadaExportFile({
+          title: "导出公式配置 JSON",
+          filename,
+          content: text,
+          mime: "application/json;charset=utf-8",
+        });
+        if (res?.mode === "server") toast(`已保存到 ${res.relativePath}`, "ok");
+        return;
+      }
+      const blob = new Blob([text], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `formula_export_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = filename;
       a.click();
       URL.revokeObjectURL(a.href);
     } catch (err) {
@@ -7003,8 +7015,20 @@ function renderAuditTable(items) {
 
 function exportAuditReport(format) {
   const qs = buildAuditQueryParams();
-  qs.set("format", format === "json" ? "json" : "csv");
-  window.open(`/api/audit/export?${qs.toString()}`, "_blank");
+  const fmt = format === "json" ? "json" : "csv";
+  qs.set("format", fmt);
+  const url = `/api/audit/export?${qs.toString()}`;
+  const filename = `formula_audit_${new Date().toISOString().slice(0, 10)}.${fmt}`;
+  if (typeof window.scadaExportFile === "function") {
+    void window.scadaExportFile({
+      title: `导出审计日志 (${fmt.toUpperCase()})`,
+      filename,
+      url,
+      mime: fmt === "json" ? "application/json;charset=utf-8" : "text/csv;charset=utf-8",
+    });
+    return;
+  }
+  window.open(url, "_blank");
 }
 
 /* ---------------- 7. 消息总线直连 (MQTT / Redis / Kafka) ---------------- */
@@ -7455,6 +7479,10 @@ async function aiCopyText(text, btnEl = null) {
 }
 
 function aiDownloadBlob(blob, filename) {
+  if (typeof window.scadaExportFile === "function") {
+    void window.scadaExportFile({ title: "导出 AI 内容", filename, blob, mime: blob?.type || "application/octet-stream" });
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
