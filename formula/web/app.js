@@ -3378,15 +3378,46 @@ function drawTrendChart() {
     ctx.fill();
 
     const tag = p.isErr ? "ERR" : p.write_back ? "WRITE" : "NOOP";
-    const valTxt = p.isErr ? p.error.slice(0, 20) : fmtNum(p.val, 4);
-    const label = `${fmtTimeShort(p.run_at)}  ${valTxt} [${tag}]`;
+    const timeTxt = fmtTimeShort(p.run_at);
+    const tagTxt = `[${tag}]`;
     ctx.font = '11.5px "JetBrains Mono", Consolas, monospace';
-    const tw = ctx.measureText(label).width + 14;
+    const maxBoxW = Math.max(120, Math.floor(W - 12));
+    const innerPad = 14;
+    // 超宽时仅对异常文本做像素级省略，确保时间、数值与状态标签完整显示
+    const fitText = (text, maxW) => {
+      const s = String(text ?? "");
+      if (maxW <= 0) return "";
+      if (ctx.measureText(s).width <= maxW) return s;
+      const ell = "…";
+      const ellW = ctx.measureText(ell).width;
+      if (ellW >= maxW) return "";
+      let lo = 0;
+      let hi = s.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (ctx.measureText(s.slice(0, mid)).width + ellW <= maxW) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo > 0 ? s.slice(0, lo) + ell : ell;
+    };
+
+    let valTxt = p.isErr ? String(p.error || "ERR") : fmtNum(p.val, 4);
+    let label = `${timeTxt}  ${valTxt} ${tagTxt}`;
+    const maxTextW = Math.max(40, maxBoxW - innerPad);
+    if (p.isErr && ctx.measureText(label).width > maxTextW) {
+      const fixedW = ctx.measureText(`${timeTxt}   ${tagTxt}`).width;
+      const availErrW = Math.max(20, maxTextW - fixedW);
+      valTxt = fitText(valTxt, availErrW);
+      label = `${timeTxt}  ${valTxt} ${tagTxt}`;
+    }
+    const tw = Math.min(maxBoxW, Math.ceil(ctx.measureText(label).width + innerPad));
     const th = 22;
     let bx = px + 8;
-    if (bx + tw > W - pad.right) bx = px - tw - 8;
+    if (bx + tw > W - 4) bx = px - tw - 8;
+    bx = Math.max(4, Math.min(Math.max(4, W - tw - 4), bx));
     let by = py - th - 6;
     if (by < pad.top) by = py + 8;
+    by = Math.max(4, Math.min(Math.max(4, H - th - 4), by));
 
     drawRoundedRect(ctx, bx, by, tw, th, 4);
     ctx.fillStyle = pal.pillBg;
